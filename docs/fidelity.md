@@ -39,7 +39,9 @@ generated from it (`fidelity.py bib sources`). [W07] is the primary source,
 the only HOPNET text read in full; its title page is dated December 2007, and
 the University of Manitoba's record gives 2008. [W09] is the journal version;
 it was read in part on 2026-11-24 (prose and appendix pseudocode, not its
-equations; *Which version*), and no row cites it yet (Crossref and Semantic Scholar date
+equations; *Which version*); rows cite it only for what it also leaves
+unstated, and its differences from [W07] are notes (*Which version*, review of
+2026-11-28) (Crossref and Semantic Scholar date
 it 2009, OpenAlex 2008, the online-first year). [DDG04] is AntHocNet's
 reference paper and the source of the AntHocNet experiments [W07] §5.4
 compares against (see *The comparison the thesis ran*). [DDG05] is the paper
@@ -66,6 +68,32 @@ Two texts describe HOPNET:
   describe what `core/` implements; any row [W09] settles gets a `[W09]`
   source, and any place where it disagrees with [W07] needs a stated choice
   of version, pre-registered in an issue (#21).
+
+**Review against both papers, 2026-11-28**
+([#267](https://github.com/swarm-routing/HOPNET/issues/267)). The maintainer
+reviewed every row against [W07] and the one [W09] copy held, a print whose
+equations are blank: 79 rows confirmed, 1 corrected (Parameters, *AODV base
+scenario: nodes, area*), 5 still unknown (the zone radius of the AODV
+comparisons, the evaporation rate of the figures, runs per point and
+confidence intervals, the AntHocNet set-up, each now saying that the held
+[W09] copy is silent too, which a full copy may not be; and the [SwarmCore] source, which is software, not a paper).
+
+- **Rows that hold for [W07], where [W09] says something different or
+  more.** Their values are unchanged, pending a full copy of [W09] (#21).
+  The rows: in Mechanisms, neighbour discovery, the stale IntraRT entry, the
+  next-hop selection rule, route discovery between zones, the destination's
+  sequence check, external backward ants and link-break detection; in
+  Parameters, the internal forward ant period and the route-discovery retry
+  policy. The topics on which [W09] differs: hello replies, removing an entry
+  whose pheromone reaches zero, forwarding data to the highest-pheromone
+  neighbour, a MAC link-failure trigger, InterRT updates by external ants,
+  and a retry timer for backward ants.
+- **Where the sources disagree.** [W09] and [W07] disagree in three places:
+  the peripheral-node test is reversed; neighbours are found by hello replies
+  in [W09] and by internal ants in [W07]; and the destination's
+  sequence-number check uses the IntraRT in [W09] and the InterRT in [W07].
+  The sheet follows [W07], as the accepted pre-registration on
+  [#5](https://github.com/swarm-routing/HOPNET/issues/5) does.
 
 There is no AntHocNet arm to compare with: HOPNET was never implemented in
 AntHocNet (CONTEXT.md), so there is no *Differences from* section.
@@ -117,13 +145,13 @@ AntHocNet (CONTEXT.md), so there is no *Differences from* section.
 |---|---|---|---|
 | Zone radius (hops) | 2 | [W07] p. 36, p. 37 | The radius of the AntHocNet comparison ("a constant zone radius of 2", Fig. 5.7, Fig. 5.8) |
 | Zone radius, other values studied | 2, 3, 4, 5 | [W07] Fig. 5.4, Fig. 5.5, Fig. 5.6 | Sweep against network size (20, 50, 100, 200 nodes); radius 4 in Fig. 5.9 and Fig. 5.10 |
-| Zone radius in the AODV comparisons (Fig. 5.1–5.3, 5.12–5.14) | — | unknown | Not stated |
+| Zone radius in the AODV comparisons (Fig. 5.1–5.3, 5.12–5.14) | — | unknown | Not stated in [W07] ch. 5, nor in §4 of the held [W09] copy, a print whose maths and inline values are blank, so [W09] is not confirmed silent (review of 2026-11-28, [#267](https://github.com/swarm-routing/HOPNET/issues/267); [#21](https://github.com/swarm-routing/HOPNET/issues/21)) |
 | Internal forward ant hop limit | the zone radius | [W07] p. 25 | |
 | External forward ant hop limit | none | [W07] p. 25 | "We leave this field blank"; duplicates bound the flood |
 | Internal forward ant period | 2 s | repo choice (maintainer decision 2026-11-13, reading (n), [#5](https://github.com/swarm-routing/HOPNET/issues/5#issuecomment-6860655715); was 1 s, maintainer decision 2026-11-10, [#4](https://github.com/swarm-routing/HOPNET/issues/4), from AntHocNet's `Config::helloInterval`). The 1 s came from AntHocNet's hello, one broadcast per node; HOPNET's internal ant is a radius-2 flood plus a backward ant from every node where the hop budget ends (1 + N₁ + 2·N₂ transmissions per node per period), and at 1 s it saturated the channel in the anchor geometry. Evidence: [#109](https://github.com/swarm-routing/HOPNET/issues/109#issuecomment-6860293313) (H1, local diagnostic runs): 2 s was the best period measured; 5 s was worse, because the neighbour and stale-cell timeouts scale with the period | [W07] p. 24 says only "periodically"; the thesis's main proactive rate |
 | ε, the deposit scale in eqs. 4.1 and 4.3 | 1 | repo choice (maintainer decision 2026-11-10, [#4](https://github.com/swarm-routing/HOPNET/issues/4)): a cell holds only deposits and multiplicative decay, so scaling ε scales every φ alike and leaves φ^β / Σ φ^β unchanged; ε sets units only (any absolute threshold on φ must scale with it) | "a run time parameter provided by the user" ([W07] p. 26), no value |
 | Evaporation rate E, range found suitable | 0.20–0.25 | [W07] p. 33 | "We found the evaporation rate of 20% to 25% to be suitable" |
-| Evaporation rate E, value used in the figures | — | unknown | Only the range is given |
+| Evaporation rate E, value used in the figures | — | unknown | Only the 20–25 % range is given, in [W07] p. 33 (§5.4) and in §4 of the held [W09] copy, a print whose inline values are blank (review of 2026-11-28, [#267](https://github.com/swarm-routing/HOPNET/issues/267); [#21](https://github.com/swarm-routing/HOPNET/issues/21)) |
 | Evaporation rate E, this implementation | 0.20 | repo choice (maintainer decision 2026-11-10, [#4](https://github.com/swarm-routing/HOPNET/issues/4)): the lower end of the 20–25 % range [W07] p. 33 found suitable, so the slowest rate the thesis endorses (0.10 was too slow: ants cycled) | Revisit if [W09] gives the value |
 | Evaporation rate E, a value that fails | 0.10 | [W07] p. 33 | Too slow: "the ants travel in a cycle" |
 | Edge time w(v_i, v_j) | (Q_mac + 1) · T̂_mac at the sending node, T̂_mac a running average of the MAC service time with α = 0.7; 3 ms before the first MAC sample | repo choice (maintainer decision 2026-11-10, [#5](https://github.com/swarm-routing/HOPNET/issues/5#issuecomment-6757235563)): AntHocNet's per-hop estimate ([DDG04] §3.1–§3.2, α = 0.7; `Config::hopTimeSec` = 3 ms, sourced there to Ducatelle's 2007 thesis), so both anchor arms measure path time alike; local and deterministic | "the time period on each edge" ([W07] p. 26), no measure. Supplied to `core/` through an injected link-metric port |
@@ -142,17 +170,17 @@ AntHocNet (CONTEXT.md), so there is no *Differences from* section.
 | First internal ant | at U[0, internal ant period) after the start, drawn per node from its seeded stream; every period after that | repo choice: ns-3 plumbing, not protocol behaviour: nodes started at once would broadcast their internal ants in the same instant every period; one draw from the node's seeded stream (org rule 5) spreads them, and the period stays the row above's (2 s) | [W07] p. 24 says only "periodically" |
 | Control port | UDP 5545, one-hop datagrams | repo choice: ns-3 plumbing; one port per arm, after AntHocNet's adaptive arms (5541–5544), so the harness counts HOPNET's ants as routing control | [W07] names no transport. The data header (Mechanisms, "Data to a destination outside the zone") rides right after a data packet's UDP header (in front of any other transport), so a reader of the UDP ports, as the harness's control count, still sees a data packet |
 | Simulator | GloMoSim (on PARSEC) | [W07] §5.1 | Version not stated; HOPNET implemented at the network layer |
-| AODV base scenario: nodes, area | 50, 3000 m × 1000 m | [W07] §5.2 | Varied 10–190 nodes in Fig. 5.1–5.3 (area for those not restated) |
+| AODV base scenario: nodes, area | 50, 3000 m × 1000 m | [W07] §5.2 | Varied: 10–190 nodes in Fig. 5.1, 10–200 in Figs. 5.2–5.3 (10, 20, 30, 50, 100, 150, 200; [W07] pp. 33–35); area for those not restated. **Corrected 2026-11-28** ([#267](https://github.com/swarm-routing/HOPNET/issues/267)): was "10–190 nodes in Fig. 5.1–5.3" |
 | AODV base scenario: mobility | random waypoint, speed U[0, 10] m/s | [W07] §5.2 | Pause time not stated for the base scenario |
 | AODV base scenario: simulated time | 900 s | [W07] §5.2 | |
 | AODV base scenario: traffic | 20 CBR sources, one 64-byte packet every 3 s | [W07] §5.2 | Start times not stated |
 | AODV base scenario: radio | 802.11, range 250 m, 2 Mbit/s | [W07] §5.2 | Propagation model not stated |
-| Runs or seeds per point, confidence intervals | — | unknown | Not stated anywhere in ch. 5; the figures show single curves without error bars. This implementation's runs: ≥ 20 paired seeds per point (org rule 6) |
+| Runs or seeds per point, confidence intervals | — | unknown | Not stated anywhere in [W07] ch. 5, nor in the held [W09] copy, a print whose inline values are blank (review of 2026-11-28, [#267](https://github.com/swarm-routing/HOPNET/issues/267)); the figures show single curves without error bars. This implementation's runs: ≥ 20 paired seeds per point (org rule 6) |
 | AntHocNet comparison: base scenario | 50 nodes, 1500 m × 300 m, random waypoint up to 20 m/s, pause 30 s, 900 s | [W07] p. 36 | "We used the same simulation set up used in AntHocNet [5]" |
 | AntHocNet comparison: area sweep | 1500 m to 2500 m long side, 300 m short side | [W07] p. 36, Fig. 5.7 | As [DDG04] Fig. 1 |
 | AntHocNet comparison: pause sweep | 0, 10, 30, 70, 100, 200, …, 900 s | [W07] Fig. 5.8, Fig. 5.9, Fig. 5.10 | The area of this sweep is not stated ([DDG04] §4.2 used 2500 m × 300 m) |
 | AntHocNet comparison: scaling sweep | scaling factor 1 to 2; edges × factor, nodes × factor², up to 200 nodes in 3000 m × 1000 m | [W07] p. 39, Fig. 5.11 | [W07] starts from 1500 m × 300 m, which × 2 gives 3000 m × 600 m, not the stated end point; [DDG04] §4.2 starts from 1500 m × 500 m, which does. The anchor uses [DDG04]'s start area, 1500 m × 500 m (maintainer decision 2026-11-10, [#4](https://github.com/swarm-routing/HOPNET/issues/4)); [W07]'s 1500 m × 300 m is recorded as the thesis's inconsistency. Both were run in the last pilot round (`pilot-3`, `pilot-3-area300`; maintainer decision 2026-11-14, [#5](https://github.com/swarm-routing/HOPNET/issues/5#issuecomment-6870386731)), and neither met A ([`anchor-verdict.md`](anchor-verdict.md)) |
-| AntHocNet comparison: traffic, radio range, propagation, MAC | — | unknown | Not restated in [W07]. [DDG04] §4.1: 20 CBR sources, one 64-byte packet per second, starting in [0, 180] s; two-ray propagation; 300 m range; 2 Mbit/s; 802.11 DCF. [W07]'s own base scenario uses 250 m and one packet every 3 s. The anchor here uses [DDG04]'s values (maintainer decision 2026-11-10, [#4](https://github.com/swarm-routing/HOPNET/issues/4)) |
+| AntHocNet comparison: traffic, radio range, propagation, MAC | — | unknown | Not restated in [W07] (p. 36) or in §4 of the held [W09] copy (a print whose inline values are blank): both say only that AntHocNet's simulation set-up was reused (review of 2026-11-28, [#267](https://github.com/swarm-routing/HOPNET/issues/267)). [DDG04] §4.1: 20 CBR sources, one 64-byte packet per second, starting in [0, 180] s; two-ray propagation; 300 m range; 2 Mbit/s; 802.11 DCF. [W07]'s own base scenario uses 250 m and one packet every 3 s. The anchor here uses [DDG04]'s values (maintainer decision 2026-11-10, [#4](https://github.com/swarm-routing/HOPNET/issues/4)) |
 | AntHocNet implementation and its parameters | `swarm-routing/AntHocNet` at the v2.7.0 release commit `3a01ac8`, its defaults (`pilot-1` to `pilot-3` ran on `main`'s `c3230ded`, before the release) | repo choice (maintainer decision 2026-11-13, [#28](https://github.com/swarm-routing/HOPNET/issues/28)): the AntHocNet release that ships in step with this anchor, with [DDG04] as its reference paper; a release commit is fixed, reviewed and citable, where `main` moves | [W07] names none: no simulator port, no source, no parameter. See *The comparison the thesis ran* |
 | ZRP comparison scenario | 200 nodes, 5000 m × 1250 m, random waypoint 20 m/s, range 250 m | [W07] p. 42, Fig. 5.15 | From [W07] ref. [45]; ZRP is not an org arm |
 
@@ -306,7 +334,7 @@ and not covered by that decision, so open for the maintainer before `core/`:
    the proposal so the relay is not a black hole.
 
 Facts about the thesis that stay unknown:
-the evaporation rate its figures used, the zone radius of its AODV comparisons, its AntHocNet implementation and parameters, its traffic and radio settings for that comparison, and its runs per point.
+the evaporation rate its figures used, the zone radius of its AODV comparisons, its AntHocNet implementation and parameters, its traffic and radio settings for that comparison, and its runs per point. The held [W09] copy, a print whose maths and inline values are blank, does not state them either; a full copy may (#21; review of 2026-11-28, [#267](https://github.com/swarm-routing/HOPNET/issues/267)).
 
 [W09] is the first place to look for every row above and for HOPNET's own
 next-hop rule.
