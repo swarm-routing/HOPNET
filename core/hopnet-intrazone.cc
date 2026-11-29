@@ -166,6 +166,10 @@ void IntraZone::reportState() {
 }
 
 NodeAddress IntraZone::selectNextHop(NodeAddress dest, NodeAddress exclude) {
+    if (config_.deterministicMath) {
+        return swarm::core::det::selectNextHop(table_.pheromone(), dest, config_.beta, rng_,
+                                               weights_, exclude);
+    }
     return swarm::core::selectNextHop(table_.pheromone(), dest, config_.beta, rng_, weights_,
                                       exclude);
 }

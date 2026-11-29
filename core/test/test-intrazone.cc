@@ -462,6 +462,42 @@ void TestSelection(Checker& c) {
             "the same next hops and the same draws as the allocating selection");
 }
 
+// deterministicMath: off is the allocating selection's draws (TestSelection);
+// on is swarm-core's det::selectNextHop, call by call, and still prefers the
+// better neighbour.
+void TestSelectionDeterministic(Checker& c) {
+    FakeClock clock;
+    FakeLinkState link;
+    Config cfg;
+    cfg.deterministicMath = true;
+    SeededRng rngA(7), rngB(7);
+    IntraZone a(cfg, 0, clock, link, rngA);
+    for (NodeAddress n : {1, 2, 3}) {
+        a.onReceive(forwardAnt(9, n, 1, 0.010 + 0.0005 * n, 1), n);
+        a.onReceive(forwardAnt(8, n, 1, 0.012 - 0.0005 * n, 1), n);
+    }
+    bool same = true;
+    for (int i = 0; i < 300 && same; ++i) {
+        const NodeAddress dest = i % 7 == 0 ? 5 : (i % 2 == 0 ? 9 : 8);
+        const NodeAddress exclude =
+            i % 3 == 0 ? static_cast<NodeAddress>(1 + i % 4) : kInvalidAddress;
+        same = a.selectNextHop(dest, exclude) ==
+               swarm::core::det::selectNextHop(a.table().pheromone(), dest, cfg.beta, rngB,
+                                               exclude);
+    }
+    c.check(same && rngA.next() == rngB.next(),
+            "deterministicMath: the same next hops and draws as det::selectNextHop");
+    SeededRng rng(42);
+    IntraZone z(cfg, 0, clock, link, rng);
+    z.onReceive(forwardAnt(9, 1, 1, 0.010, 1), 1);
+    z.onReceive(forwardAnt(9, 2, 1, 0.020, 1), 2);
+    int via1 = 0;
+    for (int i = 0; i < 1000; ++i)
+        via1 += z.selectNextHop(9) == 1;
+    c.check(via1 > 950, "deterministicMath: beta = 20 still prefers the better neighbour");
+    c.check(!Config{}.deterministicMath, "deterministicMath is off by default");
+}
+
 void TestBounds(Checker& c) {
     Config cfg;
     cfg.zoneRadius = 5;

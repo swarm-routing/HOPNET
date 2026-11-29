@@ -135,6 +135,7 @@ private:
     std::unique_ptr<core::IntraZone> m_intra;
     std::unique_ptr<core::InterZone> m_inter;
     std::deque<Held> m_waiting;
+    bool m_deterministicMath = false;  // attribute DeterministicMath (core::Config)
     TracedCallback<uint8_t, bool> m_antTx;
     TracedCallback<uint8_t> m_antOverheard;
 };
