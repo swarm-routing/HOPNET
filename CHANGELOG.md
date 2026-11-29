@@ -1,3 +1,10 @@
+## v0.3.0 (2026-11-29)
+
+### Perf
+
+- **core**: index the intra-zone table's rows and fewest hops (#271)
+- **core**: read the intra-zone pheromone without copying it (#270)
+
 ## v0.2.1 (2026-11-25)
 
 ### Fix
