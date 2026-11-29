@@ -570,7 +570,9 @@ public:
 
 private:
     static bool CoreValue(bool set, bool value) {
-        const std::string name = "ns3::hopnettest::ProbeProtocol::DeterministicMath";
+        // The declaring TypeId: older ns-3 releases search only the named one.
+        // The last case sets true again, restoring the global default.
+        const std::string name = "ns3::hopnet::RoutingProtocol::DeterministicMath";
         if (set) {
             Config::SetDefault(name, BooleanValue(value));
         }
