@@ -1,0 +1,34 @@
+# The change-test smoke for #41 and #42 together (#269, maintainer decision of
+# 2026-11-29, item 3: https://github.com/swarm-routing/HOPNET/issues/269#issuecomment-7252006469):
+# smoke.yaml with a new generation and these pins. Base 524ec8d (#268, main
+# before #270), head f3a9465 (#271, main after #270 and #271). Both PRs are
+# class A (perf only), so the verdicts must read no change and the cells be
+# byte-identical apart from the header and the ##PERF##, ##PROV## and ##ARGS##
+# lines, as smoke-47db292 was.
+#
+# The swarm-core v2.1.1 pin bump (#274, f599c53) merged after both commits.
+# The cells build on benchmark-cell.yml's `dependencies` at the dispatch ref
+# (`main`), not on each pin's own, so both arms use the same (current)
+# dependency set. Run it as smoke.yaml says, with P set to this file.
+generation: smoke-f3a9465
+ref: main
+repo: swarm-routing/HOPNET
+workflow: benchmark-cell.yml
+program: routing-compare
+cap: 4
+control: base
+image: ghcr.io/swarm-routing/ns3-dev@sha256:2fb198aa6761595b09716e347d1690f8fe6061dc88acd3e6b0f8cb47e4d70c96
+pins:
+  base: {source_sha: 524ec8d18e956e1871af1c1a6b84a9cf4380d8dc}
+  head: {source_sha: f3a9465f31921ccd541d85c1342c1adaebac182d}
+
+arms:
+  base: ""
+  head: ""
+
+cells:
+  grid-rwp: {workflow: benchmark-cell.yml, inputs: {harness: routing-compare, args: "--scenario=paper --nNodes=50 --time=300 --areaX=1500 --areaY=300 --speed=20 --pause=30 --range=300 --propagation=range --mobility=rwp --transport=udp --diag --runs=10 --protocols=hopnet"}, blocks: [1, 11]}
+  static-mesh: {workflow: benchmark-cell.yml, inputs: {harness: routing-compare, args: "--scenario=paper --nNodes=50 --time=300 --areaX=1500 --areaY=300 --speed=20 --pause=300 --range=300 --propagation=range --mobility=rwp --transport=udp --diag --runs=10 --protocols=hopnet"}, blocks: [1, 11]}
+
+jobs:
+  - {arms: [base, head], cells: "*"}
