@@ -10,6 +10,13 @@
 // cell's last ant update, which the stale-entry rule reads (fidelity,
 // stale IntraRT entry row; #93).
 //
+// Three indexes are kept beside the cells, each updated where a cell is
+// created, changes its hops or goes, so the per-ant questions read no more
+// than they need (#41): the cells of each neighbour, counted (is it a row?);
+// each column's fewest hops; and the columns ordered by that, which is the
+// peripheral set of any radius. They are derived from the cells and bounded by
+// them (org rule 7).
+//
 // Ordered maps throughout, so every enumeration is deterministic (org rule 5).
 #ifndef HOPNET_CORE_INTRAZONE_TABLE_H
 #define HOPNET_CORE_INTRAZONE_TABLE_H
@@ -22,6 +29,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -81,13 +89,15 @@ public:
 
     /// The rows: neighbours holding at least one cell, ascending.
     std::vector<NodeAddress> neighbours() const;
-    bool hasNeighbour(NodeAddress neighbour) const;
+    /// Whether the neighbour holds at least one cell: a lookup, not a scan.
+    bool hasNeighbour(NodeAddress neighbour) const { return rows_.contains(neighbour); }
     /// The columns: the zone's nodes, ascending.
     std::vector<NodeAddress> zone() const;
     /// The fewest hops over the column's cells; nullopt when there is none.
     std::optional<int> minHops(NodeAddress column) const;
     /// The zone's peripheral nodes: minimum hops over the column equal to
-    /// `radius` (fidelity, peripheral row; #5 (f)). Ascending.
+    /// `radius` (fidelity, peripheral row; #5 (f)). Ascending. Read from the
+    /// index: the cost is the answer's size, not the zone's.
     std::vector<NodeAddress> peripheral(int radius) const;
 
     /// The pheromone, for swarm-core's selection functions.
@@ -102,8 +112,16 @@ private:
     using Key = std::pair<NodeAddress, NodeAddress>;  // (column, neighbour), as PheromoneTable
 
     PheromoneTable pheromone_;
+    /// Recomputes `column`'s fewest hops from its cells and moves the column
+    /// in the two indexes; a column with no cell leaves both.
+    void refreshMinHops(NodeAddress column);
+
     std::map<Key, Cell> meta_;  // every field but the pheromone
-    double retain_;             // 1 - E
+    // The indexes, derived from meta_ (see the file comment).
+    std::map<NodeAddress, std::size_t> rows_;       // neighbour -> its cells, never 0
+    std::map<NodeAddress, int> minHops_;            // column -> fewest hops
+    std::set<std::pair<int, NodeAddress>> byHops_;  // (fewest hops, column)
+    double retain_;                                 // 1 - E
     swarm::core::IRouterObserver* observer_;
 };
 
