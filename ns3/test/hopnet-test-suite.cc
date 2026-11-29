@@ -24,6 +24,8 @@
 #include "test/hopnet-check.h"
 #include "../model/hopnet-header.h"
 
+#include "ns3/boolean.h"
+#include "ns3/config.h"
 #include "ns3/hopnet-helper.h"
 #include "ns3/hopnet-routing-protocol.h"
 #include "ns3/inet-socket-address.h"
@@ -559,6 +561,46 @@ private:
     }
 };
 
+/// The DeterministicMath attribute reaches the core's Config, at each value
+/// and by default (docs/fidelity.md, "Deterministic math").
+class DeterministicMathTestCase : public TestCase {
+public:
+    DeterministicMathTestCase()
+        : TestCase("adapter: DeterministicMath reaches the core's config") {}
+
+private:
+    static bool CoreValue(bool set, bool value) {
+        // The declaring TypeId: older ns-3 releases search only the named one.
+        // The last case sets true again, restoring the global default.
+        const std::string name = "ns3::hopnet::RoutingProtocol::DeterministicMath";
+        if (set) {
+            Config::SetDefault(name, BooleanValue(value));
+        }
+        SwarmCoreSeed(1);
+        NodeContainer nodes;
+        nodes.Create(2);
+        NetDeviceContainer devs = LineOfWifiNodes(nodes);
+        SwarmRoutingHelper probe("ns3::hopnettest::ProbeProtocol");
+        probe.Install(nodes);
+        Ipv4AddressHelper a;
+        a.SetBase("10.1.0.0", "255.255.255.0");
+        a.Assign(devs);
+        probe.AssignStreams(nodes, 0);
+        Ptr<ProbeProtocol> p0 = nodes.Get(0)->GetObject<ProbeProtocol>();
+        Simulator::Stop(Seconds(0.1));
+        Simulator::Run();
+        const bool got = p0->CoreDeterministicMath();
+        Simulator::Destroy();
+        return got;
+    }
+
+    void DoRun() override {
+        NS_TEST_EXPECT_MSG_EQ(CoreValue(false, false), true, "default: on");
+        NS_TEST_EXPECT_MSG_EQ(CoreValue(true, false), false, "attribute false reaches the core");
+        NS_TEST_EXPECT_MSG_EQ(CoreValue(true, true), true, "attribute true reaches the core");
+    }
+};
+
 class InputGuardsTestCase : public TestCase {
 public:
     InputGuardsTestCase()
@@ -628,6 +670,7 @@ public:
         AddTestCase(new ObserverTestCase, TestCase::Duration::QUICK);
         AddTestCase(new AdapterGuardsTestCase, TestCase::Duration::QUICK);
         AddTestCase(new InputGuardsTestCase, TestCase::Duration::QUICK);
+        AddTestCase(new DeterministicMathTestCase, TestCase::Duration::QUICK);
     }
 };
 

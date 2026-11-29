@@ -103,6 +103,9 @@ public:
     /// counts, the inter-zone ones too; fidelity, neighbour discovery row).
     void heard(NodeAddress neighbour);
 
+    /// The configuration this node runs with.
+    const Config& config() const { return config_; }
+
     /// The node's injected randomness, shared with the inter-zone half (the
     /// query-processing delay, #5 (t)).
     IRng& rng() { return rng_; }

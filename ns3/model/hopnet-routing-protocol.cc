@@ -61,7 +61,7 @@ TypeId RoutingProtocol::GetTypeId() {
                           "Select next hops with swarm-core's det::selectNextHop (det::pow, the "
                           "same bits on every platform) instead of libm pow (docs/fidelity.md, "
                           "\"Deterministic math\").",
-                          BooleanValue(false),
+                          BooleanValue(true),
                           MakeBooleanAccessor(&RoutingProtocol::m_deterministicMath),
                           MakeBooleanChecker())
             .AddTraceSource("AntTx", "An ant this node sent (core::AntType byte, broadcast).",
@@ -124,6 +124,10 @@ void RoutingProtocol::DoDispose() {
 
 uint32_t RoutingProtocol::IntraRtCells() const {
     return m_intra ? static_cast<uint32_t>(m_intra->table().size()) : 0;
+}
+
+bool RoutingProtocol::CoreDeterministicMath() const {
+    return m_intra && m_intra->config().deterministicMath;
 }
 
 uint32_t RoutingProtocol::InterRtRecords() const {

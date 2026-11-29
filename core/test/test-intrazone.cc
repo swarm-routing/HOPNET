@@ -490,7 +490,7 @@ void TestSelectionDeterministic(Checker& c) {
     for (int i = 0; i < 1000; ++i)
         via1 += z.selectNextHop(9) == 1;
     c.check(via1 > 950, "deterministicMath: beta = 20 still prefers the better neighbour");
-    c.check(!Config{}.deterministicMath, "deterministicMath is off by default");
+    c.check(Config{}.deterministicMath, "deterministicMath is on by default");
 }
 
 void TestBounds(Checker& c) {
