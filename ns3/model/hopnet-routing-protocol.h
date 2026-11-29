@@ -75,6 +75,8 @@ public:
     /// IntraRT cells and InterRT records this node holds.
     uint32_t IntraRtCells() const;
     uint32_t InterRtRecords() const;
+    /// Config::deterministicMath of the running core (false before it starts).
+    bool CoreDeterministicMath() const;
 
     /// An ant this node sent: (core::AntType byte, broadcast).
     typedef void (*AntTxCallback)(uint8_t type, bool broadcast);
@@ -135,7 +137,7 @@ private:
     std::unique_ptr<core::IntraZone> m_intra;
     std::unique_ptr<core::InterZone> m_inter;
     std::deque<Held> m_waiting;
-    bool m_deterministicMath = false;  // attribute DeterministicMath (core::Config)
+    bool m_deterministicMath = true;  // attribute DeterministicMath (core::Config)
     TracedCallback<uint8_t, bool> m_antTx;
     TracedCallback<uint8_t> m_antOverheard;
 };
