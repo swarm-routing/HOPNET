@@ -95,6 +95,7 @@ void TestFloodDuplicateCopies(Checker& c);
 void TestZoneAfterOnePeriod(Checker& c);
 void TestNeighbourLoss(Checker& c);
 void TestSelection(Checker& c);
+void TestSelectionDeterministic(Checker& c);
 void TestBounds(Checker& c);
 void TestMalformedAnts(Checker& c);
 void TestDeterminism(Checker& c);
@@ -147,6 +148,7 @@ inline const std::vector<NamedTest>& AllTests() {
         {"zone-after-one-period", TestZoneAfterOnePeriod},
         {"neighbour-loss", TestNeighbourLoss},
         {"selection", TestSelection},
+        {"selection-deterministic", TestSelectionDeterministic},
         {"bounds", TestBounds},
         {"malformed-ants", TestMalformedAnts},
         {"determinism", TestDeterminism},

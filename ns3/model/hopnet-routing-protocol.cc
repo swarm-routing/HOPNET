@@ -6,6 +6,7 @@
 #include "hopnet-interzone.h"
 #include "hopnet-intrazone.h"
 
+#include "ns3/boolean.h"
 #include "ns3/ipv4-header.h"
 #include "ns3/ipv4.h"
 #include "ns3/log.h"
@@ -56,6 +57,13 @@ TypeId RoutingProtocol::GetTypeId() {
             .SetParent<SwarmRoutingBase>()
             .SetGroupName("Hopnet")
             .AddConstructor<RoutingProtocol>()
+            .AddAttribute("DeterministicMath",
+                          "Select next hops with swarm-core's det::selectNextHop (det::pow, the "
+                          "same bits on every platform) instead of libm pow (docs/fidelity.md, "
+                          "\"Deterministic math\").",
+                          BooleanValue(false),
+                          MakeBooleanAccessor(&RoutingProtocol::m_deterministicMath),
+                          MakeBooleanChecker())
             .AddTraceSource("AntTx", "An ant this node sent (core::AntType byte, broadcast).",
                             MakeTraceSourceAccessor(&RoutingProtocol::m_antTx),
                             "ns3::hopnet::RoutingProtocol::AntTxCallback")
@@ -82,9 +90,11 @@ void RoutingProtocol::DoInitialize() {
     // The interfaces are up by now (addresses are assigned before the
     // simulation starts), so the node's address is known.
     const swarm::core::NodeAddress self = ToNodeAddress(MainAddress());
+    core::Config config = kConfig;
+    config.deterministicMath = m_deterministicMath;
     m_intra =
-        std::make_unique<core::IntraZone>(kConfig, self, Clock(), LinkState(), Rng(), &Observer());
-    m_inter = std::make_unique<core::InterZone>(kConfig, *m_intra, Clock(), &Observer());
+        std::make_unique<core::IntraZone>(config, self, Clock(), LinkState(), Rng(), &Observer());
+    m_inter = std::make_unique<core::InterZone>(config, *m_intra, Clock(), &Observer());
     // The first internal ant at U[0, period) (fidelity, "First internal ant"),
     // drawn into a named local from the seeded stream (org rule 5).
     const double draw = Rng().uniform();

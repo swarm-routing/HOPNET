@@ -44,6 +44,13 @@ struct Config {
     /// selection exponent beta": 20, repo choice (#4; a declared deviation).
     double beta = 20.0;
 
+    /// Select next hops with swarm-core's `det::selectNextHop` (swarm-core
+    /// v2.2.0, `det::pow`: the same bits on every platform) instead of
+    /// `selectNextHop` (libm `pow`). Fidelity "Deterministic math": off, repo
+    /// choice (maintainer decision swarm-routing/swarm-core#113, "Proceed with
+    /// all"); a default moves only after an A/B.
+    bool deterministicMath = false;
+
     /// Edge time w before the first MAC sample, seconds. Fidelity "Edge time
     /// w(v_i, v_j)": 3 ms, repo choice (#5).
     Time defaultHopTime = 0.003;
