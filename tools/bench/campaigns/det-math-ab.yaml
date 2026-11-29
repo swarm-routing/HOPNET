@@ -1,0 +1,31 @@
+# The deterministic-math A/B (#279): HOPNET with swarm-core's det::selectNextHop
+# libm ("") against det (DeterministicMath=true), one source_sha (main at the merge
+# of #280), the smoke's two families, 20 paired seeds each. No default moves on
+# this run; it reports the paired 95 % CI of det minus libm per cell.
+#
+#   pip install pyyaml; export NS3_CAMPAIGN_DISPATCHER=rest NS3_TOOL_REPO=swarm-routing/sim-tools
+#   P=tools/bench/campaigns/det-math-ab.yaml
+#   C="python3 ../sim-tools/python/ns3_tool/campaign.py"
+#   $C plan $P; $C dispatch $P --cap 4; $C status $P --brief
+#   $C collect $P --out .campaign/det-math-ab-99344bd/cells
+#   $C verdicts $P --dir .campaign/det-math-ab-99344bd/cells
+generation: det-math-ab-99344bd
+ref: main
+repo: swarm-routing/HOPNET
+workflow: benchmark-cell.yml
+program: routing-compare
+cap: 4
+control: libm
+image: ghcr.io/swarm-routing/ns3-dev@sha256:2fb198aa6761595b09716e347d1690f8fe6061dc88acd3e6b0f8cb47e4d70c96
+source_sha: 99344bd0411897dda7bd5951a3322e76f1577e67
+
+arms:
+  libm: ""
+  det: "--ns3::hopnet::RoutingProtocol::DeterministicMath=true"
+
+cells:
+  grid-rwp: {workflow: benchmark-cell.yml, inputs: {harness: routing-compare, args: "--scenario=paper --nNodes=50 --time=300 --areaX=1500 --areaY=300 --speed=20 --pause=30 --range=300 --propagation=range --mobility=rwp --transport=udp --diag --runs=10 --protocols=hopnet"}, blocks: [1, 11]}
+  static-mesh: {workflow: benchmark-cell.yml, inputs: {harness: routing-compare, args: "--scenario=paper --nNodes=50 --time=300 --areaX=1500 --areaY=300 --speed=20 --pause=300 --range=300 --propagation=range --mobility=rwp --transport=udp --diag --runs=10 --protocols=hopnet"}, blocks: [1, 11]}
+
+jobs:
+  - {arms: [libm, det], cells: "*"}
