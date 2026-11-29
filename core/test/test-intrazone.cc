@@ -170,6 +170,115 @@ void TestTableUpdate(Checker& c) {
     c.near(w.cell(9, 3)->pheromone, 7.4, "eq. 4.2 on the last neighbour, the updated one");
 }
 
+void TestTableIndexes(Checker& c) {
+    using Nodes = std::vector<NodeAddress>;
+    // The neighbour count (#41): a row lasts as long as one of its cells.
+    IntraZoneTable t(16, 0.2);
+    c.check(!t.hasNeighbour(1) && t.neighbours().empty(), "an empty table has no row");
+    t.update(1, 1, 1.0, 1, 1, 0.0);  // neighbour 1: itself, then 5 and 6 through it
+    t.update(5, 1, 1.0, 2, 1, 1.0);
+    t.update(6, 1, 1.0, 2, 1, 2.0);
+    t.update(2, 2, 1.0, 1, 1, 2.0);  // neighbour 2: itself and 5
+    t.update(5, 2, 1.0, 3, 1, 2.0);
+    c.check(t.hasNeighbour(1) && t.hasNeighbour(2) && !t.hasNeighbour(5) && !t.hasNeighbour(3),
+            "rows are neighbours, not columns");
+    c.check(!t.update(5, 1, 1.0, 2, 1, 2.5) && t.update(5, 1, 1.0, 2, 2, 2.5),
+            "a repeated SeqNo and a second update count no new cell");
+    c.check(t.removeStale(2.0, 2.0) == 1 && t.hasNeighbour(1) && t.neighbours() == Nodes{1, 2},
+            "one of the row's three cells expires: still a row");
+    c.check(t.removeStale(4.0, 2.0) == 3 && t.hasNeighbour(1) && !t.hasNeighbour(2) &&
+                t.neighbours() == Nodes{1},
+            "a row goes with its last cell, by expiry");
+    c.check(t.removeNeighbour(2) == 0 && t.removeNeighbour(1) == 1 && !t.hasNeighbour(1) &&
+                t.neighbours().empty() && t.size() == 0,
+            "and by a lost link; a neighbour that is no row removes nothing");
+    c.check(t.update(7, 1, 1.0, 1, 1, 5.0) && t.hasNeighbour(1), "a lost row comes back");
+
+    // The peripheral set (#41, #5 (f)): columns by their fewest hops, kept as
+    // cells are created, change their hops, expire or lose their neighbour.
+    IntraZoneTable p(16, 0.2);
+    p.update(9, 1, 1.0, 2, 1, 0.0);
+    p.update(8, 1, 1.0, 2, 1, 0.0);
+    p.update(7, 1, 1.0, 1, 1, 5.0);
+    c.check(p.peripheral(2) == Nodes{8, 9} && p.peripheral(1) == Nodes{7} &&
+                p.peripheral(3).empty(),
+            "columns by fewest hops, ascending");
+    p.update(9, 2, 1.0, 1, 1, 1.0);
+    c.check(p.peripheral(2) == Nodes{8} && p.peripheral(1) == Nodes{7, 9} && p.minHops(9) == 1,
+            "a nearer cell takes its column out of the periphery");
+    p.update(9, 2, 1.0, 3, 2, 1.0);
+    c.check(p.peripheral(2) == Nodes{8, 9} && p.minHops(9) == 2,
+            "the nearest cell moves away: the other cell's hops count again");
+    p.update(9, 1, 1.0, 4, 2, 1.0);
+    c.check(p.peripheral(2) == Nodes{8} && p.peripheral(3) == Nodes{9} && p.minHops(9) == 3,
+            "both moved: the column follows its fewest hops");
+    p.update(8, 1, 1.0, 2, 2, 0.5);
+    c.check(p.peripheral(2) == Nodes{8}, "an update with the same hops moves nothing");
+    p.update(9, 2, 1.0, 2, 3, 3.0);  // (9, 2) is the fresh one, 2 hops; (9, 1) stays at 4
+    c.check(p.removeStale(2.5, 1.5) == 2 && p.peripheral(2) == Nodes{9} && !p.minHops(8) &&
+                p.zone() == Nodes{7, 9},
+            "expiry: a column's last cell takes it out, another's stale cell changes nothing");
+    p.update(9, 1, 1.0, 1, 3, 3.0);
+    c.check(p.peripheral(1) == Nodes{7, 9} && p.peripheral(2).empty(), "9 is interior again");
+    c.check(p.removeStale(6.0, 3.0) == 2 && p.peripheral(1) == Nodes{7} && !p.minHops(9),
+            "expiry of every cell of a column");
+    p.update(9, 1, 1.0, 1, 4, 6.0);
+    p.update(9, 2, 1.0, 2, 4, 6.0);
+    p.update(6, 2, 1.0, 2, 4, 6.0);
+    c.check(p.removeNeighbour(1) == 2 && p.peripheral(2) == Nodes{6, 9} && p.peripheral(1).empty(),
+            "a lost neighbour: its columns go, or fall back on the cells that stay");
+
+    // The indexes against the cells themselves, over a random run of updates,
+    // expiries and lost links.
+    SeededRng rng(41);
+    IntraZoneTable r(40, 0.2);
+    std::map<std::pair<NodeAddress, NodeAddress>, std::pair<int, Time>> model;  // hops, refreshed
+    bool same = true;
+    for (int step = 1; step <= 3000 && same; ++step) {
+        const Time now = 0.01 * step;
+        const int op = rng.uniformInt(20);
+        if (op == 0) {
+            const NodeAddress n = 1 + rng.uniformInt(5);
+            std::size_t gone = 0;
+            for (NodeAddress col = 1; col <= 12; ++col)
+                gone += model.erase({col, n});
+            same = r.removeNeighbour(n) == gone;
+        } else if (op == 1) {
+            const Time timeout = 0.05 * (1 + rng.uniformInt(8));
+            const std::size_t gone = std::erase_if(
+                model, [&](const auto& kv) { return now - kv.second.second >= timeout; });
+            same = r.removeStale(now, timeout) == gone;
+        } else {
+            const NodeAddress col = 1 + rng.uniformInt(12), n = 1 + rng.uniformInt(5);
+            const int hops = 1 + rng.uniformInt(3);
+            const bool fits = model.contains({col, n}) || model.size() < 40;
+            same = r.update(col, n, 1.0, hops, static_cast<std::uint32_t>(step), now) == fits;
+            if (fits) model[{col, n}] = {hops, now};
+        }
+        std::set<NodeAddress> rows;
+        std::map<NodeAddress, int> fewest;
+        for (const auto& [key, value] : model) {
+            rows.insert(key.second);
+            const auto [it, fresh] = fewest.emplace(key.first, value.first);
+            if (!fresh && value.first < it->second) it->second = value.first;
+        }
+        same =
+            same && r.size() == model.size() && r.neighbours() == Nodes(rows.begin(), rows.end());
+        for (NodeAddress n = 0; n <= 6 && same; ++n)
+            same = r.hasNeighbour(n) == rows.contains(n);
+        for (NodeAddress col = 0; col <= 13 && same; ++col)
+            same = r.minHops(col) ==
+                   (fewest.contains(col) ? std::optional<int>(fewest[col]) : std::nullopt);
+        for (int radius = 0; radius <= 4 && same; ++radius) {
+            Nodes want;
+            for (const auto& [col, hops] : fewest)
+                if (hops == radius) want.push_back(col);
+            same = r.peripheral(radius) == want;
+        }
+    }
+    c.check(same, "rows, fewest hops and peripheral sets agree with the cells after every step");
+}
+
 void TestEdgeTime(Checker& c) {
     FakeClock clock;
     FakeLinkState link;

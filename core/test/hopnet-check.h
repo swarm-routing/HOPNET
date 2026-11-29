@@ -87,6 +87,7 @@ void TestWireRoundtrip(Checker& c);
 void TestWireFailsClosed(Checker& c);
 void TestWireFuzz(Checker& c);
 void TestTableUpdate(Checker& c);
+void TestTableIndexes(Checker& c);
 void TestEdgeTime(Checker& c);
 void TestBackwardDeposits(Checker& c);
 void TestFloodLine(Checker& c);
@@ -138,6 +139,7 @@ inline const std::vector<NamedTest>& AllTests() {
         {"wire-fails-closed", TestWireFailsClosed},
         {"wire-fuzz", TestWireFuzz},
         {"intrart-update", TestTableUpdate},
+        {"intrart-indexes", TestTableIndexes},
         {"edge-time", TestEdgeTime},
         {"backward-deposits", TestBackwardDeposits},
         {"flood-line", TestFloodLine},

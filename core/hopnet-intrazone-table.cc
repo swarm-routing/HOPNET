@@ -4,7 +4,6 @@
 
 #include <cmath>
 #include <limits>
-#include <set>
 
 namespace hopnet::core {
 
@@ -16,15 +15,22 @@ bool IntraZoneTable::update(NodeAddress column, NodeAddress neighbour, double de
                             std::uint32_t seq, Time now) {
     if (!std::isfinite(deposit) || deposit <= 0.0) return false;
     const Key key{column, neighbour};
-    auto it = meta_.find(key);
-    if (it != meta_.end() && it->second.seq == seq) return false;
-    const bool created = it == meta_.end();
+    // One walk of meta_: the cell, or the place a new one goes (#41).
+    auto it = meta_.lower_bound(key);
+    const bool created = it == meta_.end() || it->first != key;
+    if (!created && it->second.seq == seq) return false;
     if (!pheromone_.add(column, neighbour, deposit)) return false;  // full: no new cell
-    Cell& c = meta_[key];
+    if (created) {
+        it = meta_.emplace_hint(it, key, Cell{});
+        ++rows_[neighbour];
+    }
+    Cell& c = it->second;
+    const bool hopsChanged = created || c.hops != hops;
     c.hops = hops;
     c.seq = seq;
     c.refreshed = now;
     ++c.visits;
+    if (hopsChanged) refreshMinHops(column);
     // eq. 4.2, over the row itself: set() on a cell that exists keeps the
     // view valid, so the update copies nothing (#42).
     for (const auto& e : pheromone_.row(column)) {
@@ -43,35 +49,41 @@ std::optional<Cell> IntraZoneTable::cell(NodeAddress column, NodeAddress neighbo
 }
 
 std::size_t IntraZoneTable::removeNeighbour(NodeAddress neighbour) {
+    if (rows_.erase(neighbour) == 0) return 0;  // not a row: no cell to look for
+    std::vector<NodeAddress> columns;           // those that lost a cell, ascending
     std::erase_if(meta_, [&](const auto& kv) {
         if (kv.first.second != neighbour) return false;
+        columns.push_back(kv.first.first);
         if (observer_) observer_->onRouteChanged(kv.first.first, neighbour, false);
         return true;
     });
+    for (NodeAddress column : columns)
+        refreshMinHops(column);
     return pheromone_.eraseNeighbor(neighbour);
 }
 
 std::size_t IntraZoneTable::removeStale(Time now, Time timeout) {
-    return std::erase_if(meta_, [&](const auto& kv) {
+    std::vector<NodeAddress> columns;  // those that lost a cell, ascending, once each
+    const std::size_t removed = std::erase_if(meta_, [&](const auto& kv) {
         if (now - kv.second.refreshed < timeout) return false;
-        pheromone_.erase(kv.first.first, kv.first.second);
-        if (observer_) observer_->onRouteChanged(kv.first.first, kv.first.second, false);
+        const auto [column, neighbour] = kv.first;
+        pheromone_.erase(column, neighbour);
+        if (const auto row = rows_.find(neighbour); --row->second == 0) rows_.erase(row);
+        if (columns.empty() || columns.back() != column) columns.push_back(column);
+        if (observer_) observer_->onRouteChanged(column, neighbour, false);
         return true;
     });
+    for (NodeAddress column : columns)
+        refreshMinHops(column);
+    return removed;
 }
 
 std::vector<NodeAddress> IntraZoneTable::neighbours() const {
-    std::set<NodeAddress> rows;
-    for (const auto& kv : meta_)
-        rows.insert(kv.first.second);
-    return {rows.begin(), rows.end()};
-}
-
-bool IntraZoneTable::hasNeighbour(NodeAddress neighbour) const {
-    for (const auto& kv : meta_) {
-        if (kv.first.second == neighbour) return true;
-    }
-    return false;
+    std::vector<NodeAddress> out;
+    out.reserve(rows_.size());
+    for (const auto& kv : rows_)
+        out.push_back(kv.first);
+    return out;
 }
 
 std::vector<NodeAddress> IntraZoneTable::zone() const {
@@ -79,20 +91,40 @@ std::vector<NodeAddress> IntraZoneTable::zone() const {
 }
 
 std::optional<int> IntraZoneTable::minHops(NodeAddress column) const {
+    const auto it = minHops_.find(column);
+    if (it == minHops_.end()) return std::nullopt;
+    return it->second;
+}
+
+std::vector<NodeAddress> IntraZoneTable::peripheral(int radius) const {
+    std::vector<NodeAddress> out;
+    for (auto it = byHops_.lower_bound({radius, std::numeric_limits<NodeAddress>::min()});
+         it != byHops_.end() && it->first == radius; ++it) {
+        out.push_back(it->second);
+    }
+    return out;
+}
+
+void IntraZoneTable::refreshMinHops(NodeAddress column) {
     std::optional<int> best;
     for (auto it = meta_.lower_bound({column, std::numeric_limits<NodeAddress>::min()});
          it != meta_.end() && it->first.first == column; ++it) {
         if (!best || it->second.hops < *best) best = it->second.hops;
     }
-    return best;
-}
-
-std::vector<NodeAddress> IntraZoneTable::peripheral(int radius) const {
-    std::vector<NodeAddress> out;
-    for (NodeAddress z : zone()) {
-        if (minHops(z) == radius) out.push_back(z);
+    const auto held = minHops_.find(column);
+    if (held != minHops_.end()) {
+        if (best == held->second) return;
+        byHops_.erase({held->second, column});
+        if (!best) {
+            minHops_.erase(held);
+            return;
+        }
+        held->second = *best;
+    } else {
+        if (!best) return;
+        minHops_.emplace(column, *best);
     }
-    return out;
+    byHops_.emplace(*best, column);
 }
 
 }  // namespace hopnet::core
