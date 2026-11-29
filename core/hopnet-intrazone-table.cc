@@ -25,7 +25,9 @@ bool IntraZoneTable::update(NodeAddress column, NodeAddress neighbour, double de
     c.seq = seq;
     c.refreshed = now;
     ++c.visits;
-    for (const auto& e : pheromone_.entries(column)) {  // eq. 4.2
+    // eq. 4.2, over the row itself: set() on a cell that exists keeps the
+    // view valid, so the update copies nothing (#42).
+    for (const auto& e : pheromone_.row(column)) {
         if (e.neighbor != neighbour) pheromone_.set(column, e.neighbor, e.value * retain_);
     }
     if (created && observer_) observer_->onRouteChanged(column, neighbour, true);
