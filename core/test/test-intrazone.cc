@@ -481,9 +481,9 @@ void TestSelectionDeterministic(Checker& c) {
         const NodeAddress dest = i % 7 == 0 ? 5 : (i % 2 == 0 ? 9 : 8);
         const NodeAddress exclude =
             i % 3 == 0 ? static_cast<NodeAddress>(1 + i % 4) : kInvalidAddress;
-        same = a.selectNextHop(dest, exclude) ==
-               swarm::core::det::selectNextHop(a.table().pheromone(), dest, cfg.beta, rngB,
-                                               exclude);
+        same =
+            a.selectNextHop(dest, exclude) ==
+            swarm::core::det::selectNextHop(a.table().pheromone(), dest, cfg.beta, rngB, exclude);
     }
     c.check(same && rngA.next() == rngB.next(),
             "deterministicMath: the same next hops and draws as det::selectNextHop");
