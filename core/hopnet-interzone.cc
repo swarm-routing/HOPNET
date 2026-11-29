@@ -209,14 +209,8 @@ std::vector<Decision> InterZone::bordercast(const Ant& ant, NodeAddress from,
     for (NodeAddress p : table.peripheral(config_.zoneRadius)) {
         if (p == ant.source || ant.path.contains(p)) continue;
         if (skip && skip->count(p)) continue;
-        if (from != kInvalidAddress) {
-            NodeAddress best = kInvalidAddress;
-            double bestValue = 0.0;
-            for (const auto& e : table.pheromone().entries(p)) {  // ascending neighbours
-                if (e.value > bestValue) best = e.neighbor, bestValue = e.value;
-            }
-            if (best == from) continue;
-        }
+        // The highest pheromone above zero, a tie to the lowest id: bestEntry().
+        if (from != kInvalidAddress && table.pheromone().bestEntry(p).neighbor == from) continue;
         Ant copy = ant;
         copy.target = p;
         Decision d = relay(std::move(copy), true, from);

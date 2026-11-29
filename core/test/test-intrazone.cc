@@ -154,6 +154,20 @@ void TestTableUpdate(Checker& c) {
     c.check(s.update(7, 1, 1.0, 1, 1, 2.0), "and the freed slot takes a new cell");
     c.check(s.removeStale(2.5, 2.0) == 2 && s.zone() == std::vector<NodeAddress>{7},
             "a column whose last cell goes leaves the zone");
+
+    // eq. 4.2 over a column of three, updated at its middle, first and last
+    // neighbour (#42): every other cell decays once per update, the updated
+    // one not, and another column's update decays nothing here.
+    IntraZoneTable w(8, 0.2);
+    for (NodeAddress n : {1, 2, 3})
+        w.update(9, n, 10.0, 1, 1, 0.0);  // 6.4, 8, 10
+    w.update(9, 2, 1.0, 1, 2, 0.0);       // 5.12, 9, 8
+    w.update(9, 1, 1.0, 1, 3, 0.0);       // 6.12, 7.2, 6.4
+    w.update(9, 3, 1.0, 1, 4, 0.0);       // 4.896, 5.76, 7.4
+    w.update(8, 1, 3.0, 1, 1, 0.0);
+    c.near(w.cell(9, 1)->pheromone, 4.896, "eq. 4.2 on the first neighbour of three");
+    c.near(w.cell(9, 2)->pheromone, 5.76, "eq. 4.2 on the middle neighbour");
+    c.near(w.cell(9, 3)->pheromone, 7.4, "eq. 4.2 on the last neighbour, the updated one");
 }
 
 void TestEdgeTime(Checker& c) {
@@ -317,6 +331,26 @@ void TestSelection(Checker& c) {
     c.check(z.selectNextHop(9, 1) == 2, "the excluded neighbour is left out");
     c.check(z.selectNextHop(9) != kInvalidAddress && z.selectNextHop(5) == kInvalidAddress,
             "a column outside the zone has no next hop");
+    // #42: the kept weights change no draw: a second node with the same seed
+    // and table picks what swarm-core's allocating overload picks, call by
+    // call, the excluded-neighbour and no-route calls in between included.
+    SeededRng rngA(7), rngB(7);
+    IntraZone a(Config{}, 0, clock, link, rngA);
+    for (NodeAddress n : {1, 2, 3}) {
+        a.onReceive(forwardAnt(9, n, 1, 0.010 + 0.0005 * n, 1), n);
+        a.onReceive(forwardAnt(8, n, 1, 0.012 - 0.0005 * n, 1), n);
+    }
+    bool same = true;
+    for (int i = 0; i < 300 && same; ++i) {
+        const NodeAddress dest = i % 7 == 0 ? 5 : (i % 2 == 0 ? 9 : 8);  // 5: no route, no draw
+        const NodeAddress exclude =
+            i % 3 == 0 ? static_cast<NodeAddress>(1 + i % 4) : kInvalidAddress;
+        same =
+            a.selectNextHop(dest, exclude) ==
+            swarm::core::selectNextHop(a.table().pheromone(), dest, Config{}.beta, rngB, exclude);
+    }
+    c.check(same && rngA.next() == rngB.next(),
+            "the same next hops and the same draws as the allocating selection");
 }
 
 void TestBounds(Checker& c) {

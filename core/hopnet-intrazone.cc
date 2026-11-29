@@ -166,7 +166,8 @@ void IntraZone::reportState() {
 }
 
 NodeAddress IntraZone::selectNextHop(NodeAddress dest, NodeAddress exclude) {
-    return swarm::core::selectNextHop(table_.pheromone(), dest, config_.beta, rng_, exclude);
+    return swarm::core::selectNextHop(table_.pheromone(), dest, config_.beta, rng_, weights_,
+                                      exclude);
 }
 
 double IntraZone::edgeTime(NodeAddress nextHop) const {

@@ -29,6 +29,7 @@
 #include "swarm-dedup-history.h"
 #include "swarm-ports.h"
 #include "swarm-route-decision.h"
+#include "swarm-selection.h"
 
 #include <cstdint>
 #include <map>
@@ -123,6 +124,9 @@ private:
     const InterZoneTable* interTable_ = nullptr;
     std::uint32_t reportedEntries_ = 0;
     std::uint32_t reportedBytes_ = 0;  // both start at 0: an empty footprint is not news
+    // selectNextHop()'s weights, kept between calls: no allocation once it has
+    // grown to the widest column (#42).
+    std::vector<swarm::core::WeightedHop> weights_;
 };
 
 }  // namespace hopnet::core
