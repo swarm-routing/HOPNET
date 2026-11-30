@@ -21,7 +21,7 @@ today) in the org's registry,
 [swarm-routing/vcpkg-registry](https://github.com/swarm-routing/vcpkg-registry);
 every release opens its port PR (`vcpkg-ports` of the release workflow). The
 port brings its dependency `swarm-core`. v0.1.0 shipped without a port.
-Install vcpkg once:
+Install Ninja (`sudo apt install ninja-build` on Ubuntu) and vcpkg once:
 
 ```bash
 git clone https://github.com/microsoft/vcpkg.git "$HOME/vcpkg"
@@ -123,7 +123,7 @@ image; you do not install ns-3 yourself.
   runs for the module, and `make test` in this repository:
 
 ```bash
-git clone --branch v<version> --depth 1 https://github.com/swarm-routing/HOPNET.git
+git clone --branch <tag> --depth 1 https://github.com/swarm-routing/HOPNET.git
 git clone --branch "$(sed -n 's#.*swarm-core=swarm-routing/swarm-adapter-ns3@\(v[^[:space:]]*\).*#\1#p' HOPNET/.github/workflows/ns3.yml | head -1)" \
     https://github.com/swarm-routing/swarm-adapter-ns3.git
 docker run --rm -v "$PWD/HOPNET:/src/hopnet:ro" -v "$PWD/swarm-adapter-ns3:/src/swarm-adapter-ns3:ro" \
@@ -131,7 +131,7 @@ docker run --rm -v "$PWD/HOPNET:/src/hopnet:ro" -v "$PWD/swarm-adapter-ns3:/src/
     ns3-build-contrib --strict-warnings --quality-modules hopnet --test swarm-core=/src/swarm-adapter-ns3 hopnet=/src/hopnet/ns3
 ```
 
-  `<version>` is a release tag of this repository (v0.3.0 is the newest);
+  `<tag>` is a release tag of this repository (`v0.3.0` is the newest);
   `ns3-build-contrib` builds both modules in the image and runs
   `test.py -s hopnet`. CI then runs the delivery smoke
   `routing-compare --scenario=paper --nNodes=20 --time=30 --runs=1 --protocols=hopnet`

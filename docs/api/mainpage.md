@@ -11,8 +11,8 @@ This is the class documentation of the two public parts of
 - **`core/`** (namespace `hopnet::core`): the simulator-agnostic algorithm
   (IntraZone, InterZone, the ant and data wire formats, the configuration),
   built on swarm-core's primitives. It includes no simulator header.
-- **`ns3/model` and `ns3/helper`** (namespace `ns3::hopnet`): the ns-3 contrib module
-  `hopnet`, which compiles `core/` on swarm-core's `SwarmRoutingBase`.
+- **`ns3/model` and `ns3/helper`** (the model in namespace `ns3::hopnet`,
+  `HopnetHelper` in `ns3`): the ns-3 contrib module `hopnet`, which compiles `core/` on swarm-core's `SwarmRoutingBase`.
 
 Where to go next:
 
