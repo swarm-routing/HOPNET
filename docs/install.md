@@ -1,34 +1,26 @@
 # Install HOPNET
 
-<!--
-The org's skeleton for docs/install.md (swarm-routing/.github#881, #884), an
-org-sync seed for every C++ repository: written once, then the repository's
-own. Fill every section from what actually works today (the commands CI
-runs, the release assets, the vcpkg port); never invent a command or a
-version. A section with nothing to say for this repository keeps one sentence
-saying so (an ns-3 module has no vcpkg port until the registry's `ns3` port
-lands; a core-only repository supports no simulator). The "Known simulator
-bugs" block is org-managed: generated from swarm-routing/sim-tools
-docs/ns3-bugs.md by swarm-routing/.github cmd/ns3-bugs where the repository
-builds on ns-3 (else one line that it does not apply), and refreshed by
-org-bot's org-sync PRs; never edit it here. Delete this comment.
--->
-
-What a user installs from this repository (the C++ library, the ns-3 module,
-the tools) and which of the sections below applies to which part.
+HOPNET ships two parts: the simulator-agnostic C++ core (`core/`, the vcpkg
+port and CMake package `hopnet-core`) and the ns-3 contrib module `hopnet`
+(`ns3/`, which compiles `core/` on swarm-core's `SwarmRoutingBase`). The vcpkg
+section below installs the core; the ns-3 section builds the module. Class
+documentation: [`/HOPNET/api/`](https://swarm-routing.github.io/HOPNET/api/)
+on the site, built from [`docs/api/Doxyfile`](api/Doxyfile).
 
 ## Supported platforms
 
 | Part | Platform | Compiler, C++ standard | CMake | Simulator |
 |------|----------|------------------------|-------|-----------|
-| `core/` | Linux x64 (Ubuntu 24.04, as CI) | GCC 13 / Clang 18, C++20 | 3.28 | none |
-| ns-3 module | Linux x64 | as the ns-3 release | as the ns-3 release | ns-3.48, ns-3.49 |
+| `core/` | Linux x64 (Ubuntu 24.04, as CI) | GCC 13 / Clang 18, C++23 | 3.28 | none |
+| ns-3 module | Linux x64, in the `ns3-dev` container image | as the ns-3 release (GCC 13.3) | as the ns-3 release (3.28) | ns-3.49 (`ns3-dev:latest-*`, the release CI builds on) |
 
 ## Linux through vcpkg (manifest mode)
 
-The C++ core is published as a port in the org's registry,
+The C++ core is published as the port `hopnet-core` (version 0.3.0 and 0.2.1
+today) in the org's registry,
 [swarm-routing/vcpkg-registry](https://github.com/swarm-routing/vcpkg-registry);
-every release opens its port PR (`vcpkg-ports` of the release workflow).
+every release opens its port PR (`vcpkg-ports` of the release workflow). The
+port brings its dependency `swarm-core`. v0.1.0 shipped without a port.
 Install vcpkg once:
 
 ```bash
@@ -43,80 +35,112 @@ Then, in your project, declare the dependency. `vcpkg.json`:
 {
   "name": "my-simulation",
   "version": "0.1.0",
-  "dependencies": ["<port>"]
+  "dependencies": ["hopnet-core"]
 }
 ```
 
 `vcpkg-configuration.json` takes the port from the org's registry and
 vcpkg's helper ports from the builtin one; each `baseline` is a commit of
 that registry (`git -C "$VCPKG_ROOT" rev-parse HEAD` for the builtin one,
-the registry's `main` for ours):
+the registry's `main` for ours). The commits below are the ones this guide
+was run with:
 
 ```json
 {
   "default-registry": {
     "kind": "builtin",
-    "baseline": "<vcpkg commit>"
+    "baseline": "9eec002df1cd109f8f104cd966a763daf9751489"
   },
   "registries": [
     {
       "kind": "git",
       "repository": "https://github.com/swarm-routing/vcpkg-registry",
-      "baseline": "<vcpkg-registry commit>",
-      "packages": ["swarm-core", "<port>"]
+      "baseline": "0522b94df94d57bdb8d05537d1a4486f995d6eb4",
+      "packages": ["swarm-core", "hopnet-core"]
     }
   ]
 }
 ```
 
-`CMakeLists.txt`:
+`CMakeLists.txt` (the core builds at C++23, as the ns-3 release it follows):
 
 ```cmake
 cmake_minimum_required(VERSION 3.28)
 project(my-simulation CXX)
-set(CMAKE_CXX_STANDARD 20)
-find_package(<port> CONFIG REQUIRED)
+set(CMAKE_CXX_STANDARD 23)
+find_package(hopnet-core CONFIG REQUIRED)
 add_executable(my-simulation main.cc)
-target_link_libraries(my-simulation PRIVATE <imported target>)
+target_link_libraries(my-simulation PRIVATE hopnet::core)
 ```
 
 Configure with the vcpkg toolchain, which installs the manifest's ports
 first:
 
 ```bash
-cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake"
+cmake -S . -B build -G Ninja -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake"
 cmake --build build -j
 ```
 
-A minimal `main.cc` that uses the library, and what it prints.
+A minimal `main.cc` that uses the library (the headers are under
+`include/hopnet-core/`; swarm-core's come with the package):
+
+```cpp
+#include "hopnet-config.h"
+
+#include <cstdio>
+
+int main() {
+    hopnet::core::Config cfg;
+    std::printf("zone radius %d hops, internal ant period %.1f s\n", cfg.zoneRadius, cfg.internalAntPeriod);
+}
+```
+
+It prints `zone radius 2 hops, internal ant period 2.0 s`.
+
+The core alone, from a checkout of this repository, builds and tests with
+`make core-test VCPKG_ROOT="$VCPKG_ROOT"`; `-DHOPNET_CORE_INSTALL=ON` adds the
+install rules and the CMake package `hopnet-core` (target `hopnet::core`).
 
 ## ns-3
 
-One subsection per ns-3 release this repository supports (the releases its
-CI builds on), newest first. Each is a complete example install.
+HOPNET supports the ns-3 release the `ns3-dev` image carries and CI builds on:
+`ns3-versions` is `["latest"]` in `.github/workflows/ns3.yml` (debug and
+sanitized profiles), which is ns-3.49 today. The module is built inside that
+image; you do not install ns-3 yourself.
 
 ### ns-3.49
 
-- **Required tools**: the compiler and CMake above, Python 3, Git, Ninja or
-  Make; what ns-3 itself requires for the modules this one depends on.
-- **Optional tools**: the `ns3-dev` container image (everything preinstalled),
-  `ccache`, `gdb`, NetAnim, Python bindings; what each adds.
-- **Install**: the commands, from a clean machine to a run of the module's
-  example, with the ns-3 release tag and this repository's release tag:
+- **Required tools**: Docker (any recent; about 4 GB free for the debug image,
+  6 GB more for the sanitized one), Git. Everything else (GCC 13.3, CMake,
+  Python 3, ns-3 itself) is in the image.
+- **Optional tools**: the sanitized image (`ns3-dev:latest-sanitized`), as
+  CI's second leg; `routing-bench` from swarm-routing/ns3-tools for the
+  comparison harness arm (`ns3/helper/hopnet-bench-arms.cc`).
+- **Install**: the module needs the swarm-core ns-3 module
+  ([swarm-routing/swarm-adapter-ns3](https://github.com/swarm-routing/swarm-adapter-ns3))
+  at the tag `.github/workflows/ns3.yml` names in `dependencies:`. These are
+  the commands CI's `ci` job of `ns3.yml` (the org's `reusable-ns3-ci.yml`)
+  runs for the module, and `make test` in this repository:
 
 ```bash
-git clone --branch ns-3.49 --depth 1 https://gitlab.com/nsnam/ns-3-dev.git ns-3
-git clone --branch v<version> --depth 1 https://github.com/swarm-routing/HOPNET.git ns-3/contrib/hopnet
-cd ns-3
-./ns3 configure --enable-examples --enable-tests
-./ns3 build
-./test.py --suite=hopnet
+git clone --branch v<version> --depth 1 https://github.com/swarm-routing/HOPNET.git
+git clone --branch "$(sed -n 's#.*swarm-core=swarm-routing/swarm-adapter-ns3@\(v[^[:space:]]*\).*#\1#p' HOPNET/.github/workflows/ns3.yml | head -1)" \
+    https://github.com/swarm-routing/swarm-adapter-ns3.git
+docker run --rm -v "$PWD/HOPNET:/src/hopnet:ro" -v "$PWD/swarm-adapter-ns3:/src/swarm-adapter-ns3:ro" \
+    ghcr.io/swarm-routing/ns3-dev:latest-debug \
+    ns3-build-contrib --strict-warnings --quality-modules hopnet --test swarm-core=/src/swarm-adapter-ns3 hopnet=/src/hopnet/ns3
 ```
 
-- **Or the container**: `docker run --rm -it ghcr.io/swarm-routing/ns3-dev:3.49`
-  and the commands that build this module in it.
-- **Known bugs on this release**: the IDs from the table below that affect it,
-  and what this repository does about each.
+  `<version>` is a release tag of this repository (v0.3.0 is the newest);
+  `ns3-build-contrib` builds both modules in the image and runs
+  `test.py -s hopnet`. CI then runs the delivery smoke
+  `routing-compare --scenario=paper --nNodes=20 --time=30 --runs=1 --protocols=hopnet`
+  and the determinism program `hopnet-example --seed={seed}`.
+  Not run in the session that wrote this page (no Docker daemon there): the
+  commands are CI's.
+- **Known bugs on this release**: the table below lists NS3-001 to NS3-005;
+  all of them concern ns-3's AODV, DSDV or 802.11b code, not HOPNET's. This
+  repository applies no workaround for any of them.
 
 ## OMNeT++
 
@@ -149,5 +173,13 @@ Fixed upstream, but present in an older ns-3 release you may still pin:
 
 ## Troubleshooting
 
-The failures people meet installing this repository (a missing port, a
-baseline without the version, an ns-3 configure error) and their fixes.
+- **`vcpkg install failed` with `path 'versions/baseline.json' exists on disk, but not in '<commit>'`**:
+  your vcpkg checkout does not hold the builtin `baseline` commit (a shallow
+  clone, say). Fetch it: `git -C "$VCPKG_ROOT" fetch --depth 1 origin <commit>`,
+  or clone vcpkg in full.
+- **`HOPNET_CORE_INSTALL needs swarm-core from its package, not SWARM_CORE_DIR`**:
+  the installed package links an installed swarm-core, so configure the
+  install without `-DSWARM_CORE_DIR` (that option is for development against
+  an unreleased swarm-core).
+- **The ns-3 build cannot find `swarm-core`**: the `swarm-adapter-ns3`
+  checkout is not at the tag `ns3.yml` names; clone it with the `sed` line above.
