@@ -206,7 +206,11 @@ RoutingProtocol::RoutingProtocol()
 core::Config RoutingProtocol::CoreConfig() const {
     // The checkers hold the inclusive bounds; what a checker cannot say (a
     // value that must be above 0) is refused here, before the core runs.
-    NS_ABORT_MSG_UNLESS(m_internalAntPeriod > 0.0, "hopnet: InternalAntPeriod must be above 0");
+    // The internal-ant timer reschedules itself: a period that rounds to no
+    // simulator time would loop at one instant.
+    NS_ABORT_MSG_UNLESS(Seconds(m_internalAntPeriod).IsStrictlyPositive(),
+                        "hopnet: InternalAntPeriod must be above 0 at the simulator's time "
+                        "resolution");
     NS_ABORT_MSG_UNLESS(m_epsilon > 0.0, "hopnet: Epsilon must be above 0");
     NS_ABORT_MSG_UNLESS(m_defaultHopTime > 0.0, "hopnet: DefaultHopTime must be above 0");
     NS_ABORT_MSG_UNLESS(m_routeLifetime > 0.0, "hopnet: RouteLifetime must be above 0");
@@ -377,9 +381,10 @@ void RoutingProtocol::DropData(const Data& data) {
 
 void RoutingProtocol::Hold(const Data& data, const core::DataHeader& header) {
     // Config::repairBufferCapacity packets, each at most repairBufferTimeout
-    // (fidelity, "Local-repair buffer"): the oldest goes when it is full.
+    // (fidelity, "Local-repair buffer"): the oldest go while it is full, so a
+    // capacity lowered at run time holds from the next packet on.
     PurgeWaiting();
-    if (m_waiting.size() >= std::max<std::size_t>(m_repairBufferCapacity, 1)) {
+    while (m_waiting.size() >= std::max<std::size_t>(m_repairBufferCapacity, 1)) {
         DropData(m_waiting.front().data);
         m_waiting.pop_front();
     }
