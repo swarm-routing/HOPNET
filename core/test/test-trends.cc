@@ -22,44 +22,24 @@
 //                resumes, and the source starts no discovery of its own
 //   determinism  one seed and script, one digest (org rule 5)
 //
-// The adapter does with the core's decisions what the ns-3 adapter
-// (ns3/model/hopnet-routing-protocol.cc) and test-contract.cc do: the
-// internal-ant timer with its first tick at U[0, period), the repair and
-// query timers, the queue of packets waiting for a route. The testbench has
-// no promiscuous reception, so overhearing (#5 (s)) is not exercised here
-// (hopnet-net.h's tests cover it). A plain ctest executable, as the contract
-// suite: the ns-3 suite builds core/ on a swarm-core module that need not
-// ship the testbench.
-#include "../hopnet-ant.h"
-#include "../hopnet-config.h"
-#include "../hopnet-data.h"
-#include "../hopnet-interzone.h"
-#include "../hopnet-intrazone.h"
-#include "testbench/swarm-testbench.h"
+// The adapter is hopnet-bench-node.h's, shared with test-contract.cc: it does
+// with the core's decisions what the ns-3 adapter does. A plain ctest
+// executable, as the contract suite: the ns-3 suite builds core/ on a
+// swarm-core module that need not ship the testbench.
+#include "hopnet-bench-node.h"
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
-#include <deque>
 #include <memory>
-#include <optional>
-#include <set>
 #include <utility>
 #include <vector>
 
 namespace {
 
-namespace tb = swarm::core::testbench;
 using namespace hopnet::core;
-using swarm::core::RouteAction;
-using swarm::core::Time;
-
-/// One frame on the testbench's air: an ant, or a data packet's header.
-struct Frame {
-    std::optional<Ant> ant;
-    std::optional<DataHeader> data;
-};
+using namespace hopnet::core::test;
 
 /// The kind byte for the counters and the trace: an ant's wire type in the
 /// high nibble and its source (the node that originated it; every scene here
@@ -77,175 +57,13 @@ NodeAddress originOf(std::uint8_t kind) {
     return static_cast<NodeAddress>(kind & 0x0Fu);
 }
 
-/// A link-state port with no sample: the edge time is Config::defaultHopTime.
-struct NoLinkState : swarm::core::ILinkState {
-    int macQueueLength(NodeAddress /*nextHop*/) const override { return 0; }
-    Time macServiceTime(NodeAddress /*nextHop*/) const override { return 0.0; }
-};
-
 const Config kConfig{};
+const NoLinkState kNoLink{};
 
-/// Node 0 sends one data packet to `dest` every `period` s in [start, stop).
-struct Traffic {
-    NodeAddress dest = kInvalidAddress;
-    Time start = 0.0;
-    Time stop = 0.0;
-    Time period = 0.25;
-};
-
-class HopnetNode : public tb::INodeAdapter<Frame> {
-public:
-    HopnetNode(tb::NodePorts<Frame>& p, const Traffic& traffic)
-        : p_(p), intra_(kConfig, p.address(), p.clock(), noLink_, p.rng()),
-          inter_(kConfig, intra_, p.clock()), traffic_(traffic) {}
-
-    void start() override {
-        // The first internal ant at U[0, period), as the ns-3 adapter.
-        const double draw = p_.rng().uniform();
-        p_.timers().schedule(draw * kConfig.internalAntPeriod, [this] { tick(); });
-        if (p_.address() == 0 && traffic_.dest != kInvalidAddress)
-            p_.timers().schedule(traffic_.start, [this] { send(); });
-    }
-    void receive(NodeAddress from, const Frame& f) override {
-        if (f.ant) {
-            process(inter_.onReceive(*f.ant, from), nullptr);
-        } else if (f.data) {
-            DataHeader h = *f.data;
-            process(inter_.routeData(h, from), &h);
-        }
-    }
-    void undelivered(NodeAddress to, const Frame& f) override {
-        ++macFailures;
-        if (f.data) {  // the MAC's retry limit ([W07] §4.3)
-            DataHeader h = *f.data;
-            process(inter_.onDataSendFailure(h, to), &h);
-        } else {
-            intra_.onLinkFailure(to);
-        }
-    }
-
-    const IntraZone& intra() const { return intra_; }
-    const InterZone& inter() const { return inter_; }
-    std::uint64_t sentData = 0;   ///< data packets this node's transport handed to the core
-    std::uint64_t delivered = 0;  ///< data packets that reached this node, their destination
-    Time firstDelivery = -1.0;
-    Time lastDelivery = -1.0;
-    std::uint64_t macFailures = 0;
-    std::uint64_t repairsStarted = 0;
-    NodeAddress lastDataHop = kInvalidAddress;  ///< where this node last sent a data packet
-
-private:
-    struct Held {
-        DataHeader header;
-        Time since;
-    };
-
-    void send() {
-        const Time now = p_.clock().now();
-        if (now >= traffic_.stop) return;
-        DataHeader h{.source = p_.address(), .destination = traffic_.dest};
-        ++sentData;
-        process(inter_.routeData(h, kInvalidAddress), &h);
-        p_.timers().schedule(traffic_.period, [this] { send(); });
-    }
-    void tick() {
-        sendAnt(intra_.onInternalAntTimer());
-        purge();
-        p_.timers().schedule(kConfig.internalAntPeriod, [this] { tick(); });
-    }
-    void sendAnt(const Decision& d) {
-        if (!d.message) return;
-        if (d.action == RouteAction::Broadcast) p_.broadcast(Frame{*d.message, std::nullopt});
-        if (d.action == RouteAction::Unicast)
-            p_.unicast(d.nextHop, Frame{*d.message, std::nullopt});
-    }
-    void process(const Outcome& o, DataHeader* h) {
-        bool handled = false;  // a call decides once about the packet in hand
-        for (const Decision& d : o.decisions) {
-            switch (d.action) {
-            case RouteAction::Broadcast:
-                sendAnt(d);
-                break;
-            case RouteAction::Unicast:
-                if (d.message) {
-                    sendAnt(d);
-                } else if (h && !handled) {
-                    lastDataHop = d.nextHop;
-                    p_.unicast(d.nextHop, Frame{std::nullopt, *h});
-                    handled = true;
-                }
-                break;
-            case RouteAction::Deliver:
-                if (h && !d.message && !handled) {
-                    handled = true;
-                    ++delivered;
-                    lastDelivery = p_.clock().now();
-                    if (firstDelivery < 0.0) firstDelivery = lastDelivery;
-                }
-                break;
-            case RouteAction::Drop:
-                if (h && !d.message) handled = true;
-                break;
-            case RouteAction::Queue:
-                if (h && !handled) {
-                    hold(*h);
-                    handled = true;
-                }
-                break;
-            case RouteAction::DiscardPending:
-                std::erase_if(waiting_,
-                              [&](const Held& w) { return w.header.destination == d.nextHop; });
-                break;
-            default:
-                break;
-            }
-        }
-        if (o.repairFor != kInvalidAddress) {
-            ++repairsStarted;
-            const NodeAddress dest = o.repairFor;
-            p_.timers().schedule(o.repairWait,
-                                 [this, dest] { process(inter_.onRepairTimeout(dest), nullptr); });
-        }
-        if (o.querySource != kInvalidAddress) {  // #5 (t)
-            const NodeAddress source = o.querySource;
-            const std::uint32_t seq = o.querySeq;
-            p_.timers().schedule(o.queryWait, [this, source, seq] {
-                process(inter_.onQueryDelay(source, seq), nullptr);
-            });
-        }
-        if (o.routeReady != kInvalidAddress) resume(o.routeReady);
-    }
-    // Config::repairBufferCapacity packets, each at most repairBufferTimeout.
-    void hold(const DataHeader& h) {
-        purge();
-        if (waiting_.size() >= std::max<std::size_t>(kConfig.repairBufferCapacity, 1))
-            waiting_.pop_front();
-        waiting_.push_back({h, p_.clock().now()});
-    }
-    void resume(NodeAddress dest) {
-        purge();
-        std::vector<DataHeader> ready;
-        std::erase_if(waiting_, [&](const Held& w) {
-            if (w.header.destination != dest) return false;
-            ready.push_back(w.header);
-            return true;
-        });
-        for (DataHeader& r : ready)
-            process(inter_.resume(r), &r);
-    }
-    void purge() {
-        const Time now = p_.clock().now();
-        while (!waiting_.empty() && now - waiting_.front().since > kConfig.repairBufferTimeout)
-            waiting_.pop_front();
-    }
-
-    tb::NodePorts<Frame>& p_;
-    NoLinkState noLink_;
-    IntraZone intra_;
-    InterZone inter_;
-    Traffic traffic_;
-    std::deque<Held> waiting_;
-};
+/// Node 0 sends four data packets a second to `dest` in [start, stop).
+Traffic fourPerSecond(NodeAddress dest, Time start, Time stop) {
+    return Traffic{.source = 0, .dest = dest, .start = start, .stop = stop, .period = 0.25};
+}
 
 int failures = 0;
 void check(bool ok, const char* what) {
@@ -260,13 +78,14 @@ using Net = tb::Network<Frame>;
 std::unique_ptr<Net> makeNetwork(tb::Topology topology, std::uint64_t seed,
                                  const Traffic& traffic) {
     auto net = std::make_unique<Net>(std::move(topology), tb::NetworkConfig{.seed = seed}, kindOf);
-    net->install(
-        [traffic](tb::NodePorts<Frame>& p) { return std::make_unique<HopnetNode>(p, traffic); });
+    net->install([traffic](tb::NodePorts<Frame>& p) {
+        return std::make_unique<BenchNode>(p, kConfig, traffic, kNoLink);
+    });
     return net;
 }
 
-HopnetNode& node(Net& net, NodeAddress a) {
-    return net.nodeAs<HopnetNode>(a);
+BenchNode& node(Net& net, NodeAddress a) {
+    return net.nodeAs<BenchNode>(a);
 }
 
 constexpr NodeAddress kAny = kInvalidAddress;
@@ -333,8 +152,8 @@ const Time kMacDelay = tb::NetworkConfig{}.macDelay;
 // - The discovery is the price of leaving the zone: the first inter-zone
 //   delivery comes later than the first intra-zone one.
 void zonesTrend(std::uint64_t seed) {
-    const Traffic intraFlow{2, kZonesKnown, kZonesKnown + 10.0, 0.25};
-    const Traffic interFlow{5, kZonesKnown, kZonesKnown + 10.0, 0.25};
+    const Traffic intraFlow = fourPerSecond(2, kZonesKnown, kZonesKnown + 10.0);
+    const Traffic interFlow = fourPerSecond(5, kZonesKnown, kZonesKnown + 10.0);
     auto intra = makeNetwork(tb::Topology::line(6), seed, intraFlow);
     auto inter = makeNetwork(tb::Topology::line(6), seed, interFlow);
     intra->run(intraFlow.stop + 1.0);
@@ -365,7 +184,7 @@ void zoneTableTrend(std::uint64_t seed) {
     const Time tDown = 5 * period;
     const Time gone = tDown + kConfig.neighbourTimeout() + period;
     const Time tUp = gone + period;
-    const Traffic flow{2, kZonesKnown, tUp + 5 * period, 0.25};
+    const Traffic flow = fourPerSecond(2, kZonesKnown, tUp + 5 * period);
     auto net = makeNetwork(tb::Topology::line(6), seed, flow);
     net->linkAt(tDown, 1, 2, false);
     net->linkAt(tUp, 1, 2, true);
@@ -395,7 +214,7 @@ void zoneTableTrend(std::uint64_t seed) {
 //   originations are broadcast in all.
 void controlBoundedTrend(std::uint64_t seed) {
     constexpr NodeAddress kN = 6;
-    const Traffic flow{5, kZonesKnown, kZonesKnown + 10.0, 0.25};
+    const Traffic flow = fourPerSecond(5, kZonesKnown, kZonesKnown + 10.0);
     const Time end = flow.stop + 5 * kConfig.discoveryRetryInterval;
     tb::Topology t = tb::Topology::line(kN);
     t.disconnect(2, 3);
@@ -452,7 +271,7 @@ std::unique_ptr<Net> ring(std::uint64_t seed, const Traffic& flow) {
         t.connect(i, (i + 1) % 8);
     return makeNetwork(std::move(t), seed, flow);
 }
-const Traffic kRingFlow{4, kZonesKnown, kZonesKnown + 20.0, 0.25};
+const Traffic kRingFlow = fourPerSecond(4, kZonesKnown, kZonesKnown + 20.0);
 const Time kBreak = kZonesKnown + 5.0;
 RingBreak breakRing(Net& net) {
     net.run(kBreak);
