@@ -13,7 +13,7 @@ DOCKERFILE ?= Dockerfile
 BUILD_ARGS ?=
 # swarm-core's core/ at the release swarm-core.lock names (its tag), for the include check.
 SWARM_CORE_SRC ?= $(HOME)/.cache/swarm-routing/swarm-core
-SWARM_CORE_REF ?= v2.2.0
+SWARM_CORE_REF ?= v2.2.1
 # The ns-3 module `swarm-core` for the ns-3 build: a checkout of swarm-routing/swarm-adapter-ns3
 # at the release tag ns3.yml's `dependencies:` names (SWARM_ADAPTER_REF), as CI builds on.
 # A missing checkout is cloned there at that tag; SWARM_ADAPTER_NS3=<checkout> uses another one.
