@@ -143,8 +143,9 @@ AntHocNet (CONTEXT.md), so there is no *Differences from* section.
 
 The ns-3 module takes every `core::Config` field a study varies as an
 attribute of `ns3::hopnet::RoutingProtocol` (#94), its default read from
-`core::Config{}` (the adapter repeats no value). Set one from a script with
-`HopnetHelper::Set("ZoneRadius", UintegerValue(3))`, or for every node with
+`core::Config{}` (the adapter repeats no value). Set one from a script on the
+helper before `Install`: `HopnetHelper hopnet; hopnet.Set("ZoneRadius",
+UintegerValue(3));`, or for every node with
 ns-3's command-line syntax, which `routing-compare` and the example accept:
 `--ns3::hopnet::RoutingProtocol::ZoneRadius=3` (or `Config::SetDefault`).
 Times are doubles in seconds, as in the core. A value the core cannot run
