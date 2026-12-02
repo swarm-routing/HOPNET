@@ -6,7 +6,9 @@
 #include "hopnet-interzone.h"
 #include "hopnet-intrazone.h"
 
+#include "ns3/abort.h"
 #include "ns3/boolean.h"
+#include "ns3/double.h"
 #include "ns3/ipv4-header.h"
 #include "ns3/ipv4.h"
 #include "ns3/log.h"
@@ -16,7 +18,9 @@
 #include "ns3/socket.h"
 #include "ns3/swarm-ns3-ports.h"
 #include "ns3/udp-header.h"
+#include "ns3/uinteger.h"
 
+#include <limits>
 #include <utility>
 #include <vector>
 
@@ -32,9 +36,10 @@ constexpr uint8_t kUdpProtocol = 17;
 /// EtherType of IPv4, the frames the promiscuous handler reads. Spelled out:
 /// ns-3 deprecates its protocol-number constants between releases.
 constexpr uint16_t kIpv4EtherType = 0x0800;
-/// The protocol constants: core::Config's defaults, each sourced in
-/// docs/fidelity.md. The adapter has none of its own.
-const core::Config kConfig{};
+/// core::Config's defaults, each sourced in docs/fidelity.md: every
+/// attribute's default, and the bounded sizes the adapter does not expose.
+/// The adapter has no constant of its own.
+const core::Config kDefaults{};
 
 using swarm::core::RouteAction;
 
@@ -57,12 +62,113 @@ TypeId RoutingProtocol::GetTypeId() {
             .SetParent<SwarmRoutingBase>()
             .SetGroupName("Hopnet")
             .AddConstructor<RoutingProtocol>()
+            // core::Config's fields (#94); each row of docs/fidelity.md
+            // "Parameters" names its attribute.
+            .AddAttribute("ZoneRadius",
+                          "Zone radius in hops, also the internal forward ant's hop limit "
+                          "(fidelity \"Zone radius (hops)\"). At least 1.",
+                          UintegerValue(kDefaults.zoneRadius),
+                          MakeUintegerAccessor(&RoutingProtocol::m_zoneRadius),
+                          MakeUintegerChecker<uint16_t>(1))
+            .AddAttribute("InternalAntPeriod",
+                          "Period of a node's internal forward ants, seconds (fidelity "
+                          "\"Internal forward ant period\"). Above 0.",
+                          DoubleValue(kDefaults.internalAntPeriod),
+                          MakeDoubleAccessor(&RoutingProtocol::m_internalAntPeriod),
+                          MakeDoubleChecker<double>(0.0))
+            .AddAttribute("AllowedAntLoss",
+                          "Internal-ant periods without an ant from a neighbour before it is "
+                          "dropped (fidelity Mechanisms, neighbour discovery). At least 1.",
+                          UintegerValue(kDefaults.allowedAntLoss),
+                          MakeUintegerAccessor(&RoutingProtocol::m_allowedAntLoss),
+                          MakeUintegerChecker<uint32_t>(1, std::numeric_limits<int>::max()))
+            .AddAttribute(
+                "Epsilon", "Deposit scale of eqs. 4.1 and 4.3 (fidelity \"epsilon\"). Above 0.",
+                DoubleValue(kDefaults.epsilon), MakeDoubleAccessor(&RoutingProtocol::m_epsilon),
+                MakeDoubleChecker<double>(0.0))
+            .AddAttribute("Evaporation",
+                          "Evaporation rate E of eq. 4.2 (fidelity \"Evaporation rate E, this "
+                          "implementation\"). In [0, 1].",
+                          DoubleValue(kDefaults.evaporation),
+                          MakeDoubleAccessor(&RoutingProtocol::m_evaporation),
+                          MakeDoubleChecker<double>(0.0, 1.0))
+            .AddAttribute("Beta",
+                          "Next-hop selection exponent for ants and data (fidelity \"Next-hop "
+                          "selection exponent beta\"). At least 0.",
+                          DoubleValue(kDefaults.beta), MakeDoubleAccessor(&RoutingProtocol::m_beta),
+                          MakeDoubleChecker<double>(0.0))
             .AddAttribute("DeterministicMath",
                           "Select next hops with swarm-core's det::selectNextHop (det::pow, the "
                           "same bits on every platform) instead of libm pow (docs/fidelity.md, "
                           "\"Deterministic math\").",
-                          BooleanValue(true),
+                          BooleanValue(kDefaults.deterministicMath),
                           MakeBooleanAccessor(&RoutingProtocol::m_deterministicMath),
+                          MakeBooleanChecker())
+            .AddAttribute("DefaultHopTime",
+                          "Edge time before the first MAC sample, seconds (fidelity \"Edge time "
+                          "w(v_i, v_j)\"). Above 0.",
+                          DoubleValue(kDefaults.defaultHopTime),
+                          MakeDoubleAccessor(&RoutingProtocol::m_defaultHopTime),
+                          MakeDoubleChecker<double>(0.0))
+            .AddAttribute("RouteLifetime",
+                          "An InterRT record expires this long after its last use, seconds "
+                          "(fidelity \"InterRT Expire time\"). Above 0.",
+                          DoubleValue(kDefaults.routeLifetime),
+                          MakeDoubleAccessor(&RoutingProtocol::m_routeLifetime),
+                          MakeDoubleChecker<double>(0.0))
+            .AddAttribute("DiscoveryRetryInterval",
+                          "At most one route discovery per destination per this many seconds "
+                          "(fidelity \"Route-discovery retry policy at the source\"). At least 0.",
+                          DoubleValue(kDefaults.discoveryRetryInterval),
+                          MakeDoubleAccessor(&RoutingProtocol::m_discoveryRetryInterval),
+                          MakeDoubleChecker<double>(0.0))
+            .AddAttribute("RepairWaitFactor",
+                          "A local repair waits this many times the lost path's estimated delay "
+                          "for the backward ant (fidelity \"Local-repair wait\"). Above 0.",
+                          DoubleValue(kDefaults.repairWaitFactor),
+                          MakeDoubleAccessor(&RoutingProtocol::m_repairWaitFactor),
+                          MakeDoubleChecker<double>(0.0))
+            .AddAttribute("RepairTimeout",
+                          "A local repair's wait with no delay estimate, seconds (fidelity "
+                          "\"Local-repair wait\"). Above 0.",
+                          DoubleValue(kDefaults.repairTimeout),
+                          MakeDoubleAccessor(&RoutingProtocol::m_repairTimeout),
+                          MakeDoubleChecker<double>(0.0))
+            .AddAttribute("RepairBufferCapacity",
+                          "Data packets held while a route is found or repaired (fidelity "
+                          "\"Local-repair buffer\"). At least 1.",
+                          UintegerValue(kDefaults.repairBufferCapacity),
+                          MakeUintegerAccessor(&RoutingProtocol::m_repairBufferCapacity),
+                          MakeUintegerChecker<uint32_t>(1))
+            .AddAttribute("RepairBufferTimeout",
+                          "A held data packet is dropped after this many seconds (fidelity "
+                          "\"Local-repair buffer\"). Above 0.",
+                          DoubleValue(kDefaults.repairBufferTimeout),
+                          MakeDoubleAccessor(&RoutingProtocol::m_repairBufferTimeout),
+                          MakeDoubleChecker<double>(0.0))
+            .AddAttribute("QueryDetection",
+                          "ZRP's query detection and early termination on route discovery (#5 "
+                          "(q); fidelity \"Query control\"); false = the skip rule (b) alone.",
+                          BooleanValue(kDefaults.queryDetection),
+                          MakeBooleanAccessor(&RoutingProtocol::m_queryDetection),
+                          MakeBooleanChecker())
+            .AddAttribute("QueryOverhearing",
+                          "Query detection by overhearing, ZRP's QD2 (#5 (s)); acts only with "
+                          "QueryDetection on.",
+                          BooleanValue(kDefaults.queryOverhearing),
+                          MakeBooleanAccessor(&RoutingProtocol::m_queryOverhearing),
+                          MakeBooleanChecker())
+            .AddAttribute("QueryProcessingDelay",
+                          "A bordercast waits U[0, this) seconds first (#5 (t); fidelity "
+                          "\"Query-processing delay\"). At least 0; 0 = at once.",
+                          DoubleValue(kDefaults.queryProcessingDelay),
+                          MakeDoubleAccessor(&RoutingProtocol::m_queryProcessingDelay),
+                          MakeDoubleChecker<double>(0.0))
+            .AddAttribute("NoPheromoneIsLinkFailure",
+                          "Inter-zone data with no pheromone toward its next Path node is handled "
+                          "as a failed transmission (#5 (r)); false = the drop of [W07] p. 34.",
+                          BooleanValue(kDefaults.noPheromoneIsLinkFailure),
+                          MakeBooleanAccessor(&RoutingProtocol::m_noPheromoneIsLinkFailure),
                           MakeBooleanChecker())
             .AddTraceSource("AntTx", "An ant this node sent (core::AntType byte, broadcast).",
                             MakeTraceSourceAccessor(&RoutingProtocol::m_antTx),
@@ -82,7 +188,52 @@ TypeId RoutingProtocol::GetTypeId() {
     return tid;
 }
 
-RoutingProtocol::RoutingProtocol() = default;
+RoutingProtocol::RoutingProtocol()
+    : m_zoneRadius(static_cast<uint16_t>(kDefaults.zoneRadius)),
+      m_internalAntPeriod(kDefaults.internalAntPeriod),
+      m_allowedAntLoss(static_cast<uint32_t>(kDefaults.allowedAntLoss)),
+      m_epsilon(kDefaults.epsilon), m_evaporation(kDefaults.evaporation), m_beta(kDefaults.beta),
+      m_deterministicMath(kDefaults.deterministicMath), m_defaultHopTime(kDefaults.defaultHopTime),
+      m_routeLifetime(kDefaults.routeLifetime),
+      m_discoveryRetryInterval(kDefaults.discoveryRetryInterval),
+      m_repairWaitFactor(kDefaults.repairWaitFactor), m_repairTimeout(kDefaults.repairTimeout),
+      m_repairBufferCapacity(static_cast<uint32_t>(kDefaults.repairBufferCapacity)),
+      m_repairBufferTimeout(kDefaults.repairBufferTimeout),
+      m_queryDetection(kDefaults.queryDetection), m_queryOverhearing(kDefaults.queryOverhearing),
+      m_queryProcessingDelay(kDefaults.queryProcessingDelay),
+      m_noPheromoneIsLinkFailure(kDefaults.noPheromoneIsLinkFailure) {}
+
+core::Config RoutingProtocol::CoreConfig() const {
+    // The checkers hold the inclusive bounds; what a checker cannot say (a
+    // value that must be above 0) is refused here, before the core runs.
+    NS_ABORT_MSG_UNLESS(m_internalAntPeriod > 0.0, "hopnet: InternalAntPeriod must be above 0");
+    NS_ABORT_MSG_UNLESS(m_epsilon > 0.0, "hopnet: Epsilon must be above 0");
+    NS_ABORT_MSG_UNLESS(m_defaultHopTime > 0.0, "hopnet: DefaultHopTime must be above 0");
+    NS_ABORT_MSG_UNLESS(m_routeLifetime > 0.0, "hopnet: RouteLifetime must be above 0");
+    NS_ABORT_MSG_UNLESS(m_repairWaitFactor > 0.0, "hopnet: RepairWaitFactor must be above 0");
+    NS_ABORT_MSG_UNLESS(m_repairTimeout > 0.0, "hopnet: RepairTimeout must be above 0");
+    NS_ABORT_MSG_UNLESS(m_repairBufferTimeout > 0.0, "hopnet: RepairBufferTimeout must be above 0");
+    core::Config c = kDefaults;
+    c.zoneRadius = m_zoneRadius;
+    c.internalAntPeriod = m_internalAntPeriod;
+    c.allowedAntLoss = static_cast<int>(m_allowedAntLoss);
+    c.epsilon = m_epsilon;
+    c.evaporation = m_evaporation;
+    c.beta = m_beta;
+    c.deterministicMath = m_deterministicMath;
+    c.defaultHopTime = m_defaultHopTime;
+    c.routeLifetime = m_routeLifetime;
+    c.discoveryRetryInterval = m_discoveryRetryInterval;
+    c.repairWaitFactor = m_repairWaitFactor;
+    c.repairTimeout = m_repairTimeout;
+    c.repairBufferCapacity = m_repairBufferCapacity;
+    c.repairBufferTimeout = m_repairBufferTimeout;
+    c.queryDetection = m_queryDetection;
+    c.queryOverhearing = m_queryOverhearing;
+    c.queryProcessingDelay = m_queryProcessingDelay;
+    c.noPheromoneIsLinkFailure = m_noPheromoneIsLinkFailure;
+    return c;
+}
 
 RoutingProtocol::~RoutingProtocol() = default;
 
@@ -90,18 +241,17 @@ void RoutingProtocol::DoInitialize() {
     // The interfaces are up by now (addresses are assigned before the
     // simulation starts), so the node's address is known.
     const swarm::core::NodeAddress self = ToNodeAddress(MainAddress());
-    core::Config config = kConfig;
-    config.deterministicMath = m_deterministicMath;
+    const core::Config config = CoreConfig();
     m_intra =
         std::make_unique<core::IntraZone>(config, self, Clock(), LinkState(), Rng(), &Observer());
     m_inter = std::make_unique<core::InterZone>(config, *m_intra, Clock(), &Observer());
     // The first internal ant at U[0, period) (fidelity, "First internal ant"),
     // drawn into a named local from the seeded stream (org rule 5).
     const double draw = Rng().uniform();
-    Timers().schedule(draw * kConfig.internalAntPeriod, [this] { InternalAntTick(); });
+    Timers().schedule(draw * config.internalAntPeriod, [this] { InternalAntTick(); });
     // Query detection by overhearing (#5 (s)): frames addressed to other
     // nodes, on every device but the loopback, as Termite's adapter does.
-    if (kConfig.queryDetection && kConfig.queryOverhearing) {
+    if (config.queryDetection && config.queryOverhearing) {
         if (Ptr<Node> node = GetObject<Node>()) {
             for (uint32_t i = 0; i < node->GetNDevices(); ++i) {
                 Ptr<NetDevice> dev = node->GetDevice(i);
@@ -138,7 +288,7 @@ void RoutingProtocol::InternalAntTick() {
     if (!m_intra) return;
     SendAnt(m_intra->onInternalAntTimer());
     PurgeWaiting();
-    Timers().schedule(kConfig.internalAntPeriod, [this] { InternalAntTick(); });
+    Timers().schedule(m_intra->config().internalAntPeriod, [this] { InternalAntTick(); });
 }
 
 void RoutingProtocol::SendAnt(const swarm::core::RouteDecision<core::Ant>& d) {
@@ -229,7 +379,7 @@ void RoutingProtocol::Hold(const Data& data, const core::DataHeader& header) {
     // Config::repairBufferCapacity packets, each at most repairBufferTimeout
     // (fidelity, "Local-repair buffer"): the oldest goes when it is full.
     PurgeWaiting();
-    if (m_waiting.size() >= std::max<std::size_t>(kConfig.repairBufferCapacity, 1)) {
+    if (m_waiting.size() >= std::max<std::size_t>(m_repairBufferCapacity, 1)) {
         DropData(m_waiting.front().data);
         m_waiting.pop_front();
     }
@@ -265,7 +415,7 @@ void RoutingProtocol::Discard(swarm::core::NodeAddress dest) {
 }
 
 void RoutingProtocol::PurgeWaiting() {
-    const Time limit = Seconds(kConfig.repairBufferTimeout);
+    const Time limit = Seconds(m_repairBufferTimeout);
     while (!m_waiting.empty() && Simulator::Now() - m_waiting.front().since > limit) {
         DropData(m_waiting.front().data);
         m_waiting.pop_front();
@@ -325,7 +475,7 @@ bool RoutingProtocol::RouteInput(Ptr<const Packet> p, const Ipv4Header& header,
         return true;
     }
     // From a neighbour: the payload carries the DataHeader.
-    const auto lead = ReadDataHeader(p, header.GetProtocol(), kConfig.maxPathLength);
+    const auto lead = ReadDataHeader(p, header.GetProtocol(), kDefaults.maxPathLength);
     if (!lead || lead->header.destination != ToNodeAddress(dst)) {
         NS_LOG_DEBUG("no valid HOPNET data header on a data packet for " << dst);
         return false;
@@ -345,7 +495,7 @@ bool RoutingProtocol::RouteInput(Ptr<const Packet> p, const Ipv4Header& header,
 
 void RoutingProtocol::RecvControl(Ptr<Packet> p, Ipv4Address from, Ipv4Address /*receiver*/) {
     if (!m_inter) return;
-    const auto ant = DecodeAntPacket(p, kConfig.maxPathLength);
+    const auto ant = DecodeAntPacket(p, kDefaults.maxPathLength);
     if (!ant) {
         NS_LOG_DEBUG("dropped a malformed ant from " << from);
         return;
@@ -369,7 +519,7 @@ void RoutingProtocol::Overhear(Ptr<NetDevice> /*device*/, Ptr<const Packet> fram
     if (q->GetSize() < udp.GetSerializedSize()) return;
     q->RemoveHeader(udp);
     if (udp.GetSourcePort() != kHopnetPort || udp.GetDestinationPort() != kHopnetPort) return;
-    const auto ant = DecodeAntPacket(q, kConfig.maxPathLength);
+    const auto ant = DecodeAntPacket(q, kDefaults.maxPathLength);
     if (!ant) return;
     m_antOverheard(static_cast<uint8_t>(ant->type));
     m_inter->overhear(*ant);
@@ -385,7 +535,7 @@ void RoutingProtocol::OnDataUndelivered(Ptr<const Packet> p, const Ipv4Header& h
     // "How a broken link is detected"): the core re-routes it or starts a
     // local repair; a resend goes through ResendData (no stack callbacks here).
     if (!m_inter) return;
-    const auto lead = ReadDataHeader(p, header.GetProtocol(), kConfig.maxPathLength);
+    const auto lead = ReadDataHeader(p, header.GetProtocol(), kDefaults.maxPathLength);
     if (!lead) return;
     core::DataHeader h = lead->header;
     Data d{StripDataHeader(p, header.GetProtocol(), lead->size), header, {}, {}, {}, 0};

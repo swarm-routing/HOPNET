@@ -35,6 +35,13 @@
 //  - a link failure (WifiLinkMonitor, OnLinkFailure): IntraZone::onLinkFailure;
 //    a data packet the MAC gave back (OnDataUndelivered):
 //    InterZone::onDataSendFailure, its packet resent through ResendData.
+//
+// Parameters (#94): every core::Config field a study varies is an attribute
+// (ZoneRadius, InternalAntPeriod, ...; docs/fidelity.md "Parameters" names
+// each one's row), its default read from core::Config{}, so the adapter has
+// no constant of its own. Times are doubles in seconds, as in the core. The
+// bounded sizes (history, Path cap, table capacities) stay core::Config{}'s:
+// the readers' Path cap is one of them.
 #ifndef HOPNET_ROUTING_PROTOCOL_H
 #define HOPNET_ROUTING_PROTOCOL_H
 
@@ -51,6 +58,7 @@ namespace hopnet::core {
 class IntraZone;
 class InterZone;
 struct Ant;
+struct Config;
 struct DataHeader;
 struct Outcome;
 }  // namespace hopnet::core
@@ -119,6 +127,9 @@ private:
         Time since;
     };
 
+    /// core::Config{} with the attributes over it; aborts on a value the core
+    /// cannot run with.
+    core::Config CoreConfig() const;
     void InternalAntTick();
     /// Promiscuous receive handler (#5 (s)): frames addressed to other nodes.
     void Overhear(Ptr<NetDevice> device, Ptr<const Packet> frame, uint16_t protocol,
@@ -137,7 +148,27 @@ private:
     std::unique_ptr<core::IntraZone> m_intra;
     std::unique_ptr<core::InterZone> m_inter;
     std::deque<Held> m_waiting;
-    bool m_deterministicMath = true;  // attribute DeterministicMath (core::Config)
+    // The attributes, one per core::Config field a study varies; each starts
+    // at core::Config{}'s value (the constructor) and DoInitialize() hands
+    // them to the core. Times in seconds, as in the core.
+    uint16_t m_zoneRadius;
+    double m_internalAntPeriod;
+    uint32_t m_allowedAntLoss;
+    double m_epsilon;
+    double m_evaporation;
+    double m_beta;
+    bool m_deterministicMath;
+    double m_defaultHopTime;
+    double m_routeLifetime;
+    double m_discoveryRetryInterval;
+    double m_repairWaitFactor;
+    double m_repairTimeout;
+    uint32_t m_repairBufferCapacity;
+    double m_repairBufferTimeout;
+    bool m_queryDetection;
+    bool m_queryOverhearing;
+    double m_queryProcessingDelay;
+    bool m_noPheromoneIsLinkFailure;
     TracedCallback<uint8_t, bool> m_antTx;
     TracedCallback<uint8_t> m_antOverheard;
 };
