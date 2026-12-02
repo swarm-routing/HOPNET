@@ -153,9 +153,17 @@ if(HOPNET_CORE_TESTS)
   target_link_libraries(hopnet_core_contract PRIVATE hopnet_core)
   target_compile_options(hopnet_core_contract PRIVATE ${HOPNET_WARNINGS})
 
+  # Algorithmic trends on swarm-core's testbench (testbench/swarm-testbench.h,
+  # header-only): zones, the zone table, bounded control, local repair,
+  # determinism (#124). Its own executable, as the contract suite.
+  add_executable(hopnet_core_trends test/test-trends.cc)
+  target_link_libraries(hopnet_core_trends PRIVATE hopnet_core)
+  target_compile_options(hopnet_core_trends PRIVATE ${HOPNET_WARNINGS})
+
   enable_testing()
   add_test(NAME hopnet-core COMMAND hopnet_core_tests)
   add_test(NAME hopnet-contract COMMAND hopnet_core_contract)
+  add_test(NAME hopnet-trends COMMAND hopnet_core_trends)
 endif()
 
 if(HOPNET_CORE_INSTALL)
