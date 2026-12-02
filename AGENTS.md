@@ -24,7 +24,8 @@ core/       simulator-agnostic algorithm + unit tests (no ns-3 headers; MIT OR G
 ns3/        contrib module `hopnet` (GPL-2.0-only), compiling core/ on swarm-core:
   model/hopnet-header.*            the ant payload and the DataHeader right after each data packet's UDP header (core/'s codecs)
   model/hopnet-routing-protocol.*  the adapter: IntraZone + InterZone per node on SwarmRoutingBase (`&Observer()` to both, `kindNames()`
-                                   registered once, #40); RouteInput takes every data packet; holds the packets the core queues;
+                                   registered once, #40); core::Config's fields as attributes, defaults read from the core (#94);
+                                   RouteInput takes every data packet; holds the packets the core queues;
                                    promiscuous reception hands overheard ants to the core (#5 (s))
   helper/hopnet-helper.*           HopnetHelper (swarm-core's SwarmRoutingHelper; the WifiLinkMonitor gives the edge time)
   helper/hopnet-bench-arms.cc      the `hopnet` arm of ns3-tools' routing-compare (built only beside routing-bench)

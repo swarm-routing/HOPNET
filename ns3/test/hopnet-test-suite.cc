@@ -24,8 +24,11 @@
 #include "test/hopnet-check.h"
 #include "../model/hopnet-header.h"
 
+#include "hopnet-config.h"
+
 #include "ns3/boolean.h"
 #include "ns3/config.h"
+#include "ns3/double.h"
 #include "ns3/hopnet-helper.h"
 #include "ns3/hopnet-routing-protocol.h"
 #include "ns3/inet-socket-address.h"
@@ -39,6 +42,7 @@
 #include "ns3/test.h"
 #include "ns3/udp-header.h"
 #include "ns3/udp-socket-factory.h"
+#include "ns3/uinteger.h"
 #include "ns3/wifi-helper.h"
 #include "ns3/yans-wifi-helper.h"
 
@@ -84,7 +88,7 @@ Ptr<Packet> FromBytes(const std::vector<uint8_t>& b) {
     return Create<Packet>(b.data(), static_cast<uint32_t>(b.size()));
 }
 
-constexpr std::size_t kCap = 100;  // core::Config{}.maxPathLength
+constexpr std::size_t kCap = ::hopnet::core::Config{}.maxPathLength;
 
 Ant SampleAnt() {
     Ant a{.type = AntType::ExternalForward,
@@ -284,6 +288,12 @@ struct ChainRun {
 
 class Chain {
 public:
+    /// Sets a protocol attribute through the helper, as a script would (#94).
+    Chain& With(const std::string& name, const AttributeValue& value) {
+        m_attributes.emplace_back(name, value.Copy());
+        return *this;
+    }
+
     /// `observe` connects the router observer's trace sources, which must not
     /// change the run (org rule 5).
     ChainRun Run(uint32_t seed, uint32_t packets, bool observe = false) {
@@ -293,6 +303,8 @@ public:
         NetDeviceContainer devs = LineOfWifiNodes(nodes);
 
         HopnetHelper hopnet;
+        for (const auto& [name, value] : m_attributes)
+            hopnet.Set(name, *value);
         hopnet.Install(nodes);
         Ipv4AddressHelper a;
         a.SetBase("10.1.0.0", "255.255.255.0");
@@ -396,6 +408,7 @@ private:
         }
     }
 
+    std::vector<std::pair<std::string, Ptr<AttributeValue>>> m_attributes;
     ChainRun m_run;
     Ptr<Socket> m_src;
     Ipv4Address m_dst;
@@ -427,6 +440,85 @@ private:
         // The first packet waits for the discovery and goes with the others.
         NS_TEST_EXPECT_MSG_EQ(r.received, r.sent, "every packet delivered");
         NS_TEST_EXPECT_MSG_EQ(r.waiting0, 0u, "nothing left waiting");
+    }
+};
+
+/// Every attribute's default is core::Config{}'s, to the bit (#94): the
+/// default path runs the core as before, and ns3/ repeats no literal.
+class AttributeDefaultsTestCase : public TestCase {
+public:
+    AttributeDefaultsTestCase() : TestCase("attributes: every default is core::Config{}'s") {}
+
+private:
+    void DoRun() override {
+        const ::hopnet::core::Config c{};
+        Ptr<ns3::hopnet::RoutingProtocol> p = CreateObject<ns3::hopnet::RoutingProtocol>();
+        auto uinteger = [&](const std::string& name) {
+            UintegerValue v;
+            p->GetAttribute(name, v);
+            return v.Get();
+        };
+        auto real = [&](const std::string& name) {
+            DoubleValue v;
+            p->GetAttribute(name, v);
+            return v.Get();
+        };
+        auto boolean = [&](const std::string& name) {
+            BooleanValue v;
+            p->GetAttribute(name, v);
+            return v.Get();
+        };
+        NS_TEST_EXPECT_MSG_EQ(uinteger("ZoneRadius"), static_cast<uint64_t>(c.zoneRadius),
+                              "ZoneRadius");
+        NS_TEST_EXPECT_MSG_EQ(uinteger("AllowedAntLoss"), static_cast<uint64_t>(c.allowedAntLoss),
+                              "AllowedAntLoss");
+        NS_TEST_EXPECT_MSG_EQ(uinteger("RepairBufferCapacity"),
+                              static_cast<uint64_t>(c.repairBufferCapacity),
+                              "RepairBufferCapacity");
+        const std::vector<std::pair<std::string, double>> reals = {
+            {"InternalAntPeriod", c.internalAntPeriod},
+            {"Epsilon", c.epsilon},
+            {"Evaporation", c.evaporation},
+            {"Beta", c.beta},
+            {"DefaultHopTime", c.defaultHopTime},
+            {"RouteLifetime", c.routeLifetime},
+            {"DiscoveryRetryInterval", c.discoveryRetryInterval},
+            {"RepairWaitFactor", c.repairWaitFactor},
+            {"RepairTimeout", c.repairTimeout},
+            {"RepairBufferTimeout", c.repairBufferTimeout},
+            {"QueryProcessingDelay", c.queryProcessingDelay},
+        };
+        for (const auto& [name, want] : reals) {
+            // Exact: the default must be the core's double to the bit.
+            NS_TEST_EXPECT_MSG_EQ((real(name) == want), true, name);
+        }
+        const std::vector<std::pair<std::string, bool>> booleans = {
+            {"DeterministicMath", c.deterministicMath},
+            {"QueryDetection", c.queryDetection},
+            {"QueryOverhearing", c.queryOverhearing},
+            {"NoPheromoneIsLinkFailure", c.noPheromoneIsLinkFailure},
+        };
+        for (const auto& [name, want] : booleans)
+            NS_TEST_EXPECT_MSG_EQ(boolean(name), want, name);
+    }
+};
+
+/// ZoneRadius reaches the core (#94): at radius 3 node 3 is in node 0's zone
+/// on the 4-node chain, so the IntraRT alone carries the flow and no
+/// external forward ant is sent (ChainDeliveryTestCase: at the default
+/// radius 2 the same flow needs a discovery).
+class ZoneRadiusAttributeTestCase : public TestCase {
+public:
+    ZoneRadiusAttributeTestCase()
+        : TestCase("attributes: ZoneRadius 3 puts a 3-hop destination in the zone") {}
+
+private:
+    void DoRun() override {
+        const ChainRun r = Chain().With("ZoneRadius", UintegerValue(3)).Run(1, 20);
+        NS_TEST_ASSERT_MSG_EQ(r.sent, 20u, "packets sent");
+        NS_TEST_EXPECT_MSG_EQ(r.ants.count(kExternal), 0u, "no external forward ant");
+        NS_TEST_EXPECT_MSG_EQ(r.interRt0, 0u, "no InterRT record at node 0");
+        NS_TEST_EXPECT_MSG_GT(r.received, 0u, "the flow reaches node 3 through the zone");
     }
 };
 
@@ -666,6 +758,8 @@ public:
         AddTestCase(new WireTestCase, TestCase::Duration::QUICK);
         AddTestCase(new FuzzTestCase, TestCase::Duration::QUICK);
         AddTestCase(new ChainDeliveryTestCase, TestCase::Duration::QUICK);
+        AddTestCase(new AttributeDefaultsTestCase, TestCase::Duration::QUICK);
+        AddTestCase(new ZoneRadiusAttributeTestCase, TestCase::Duration::QUICK);
         AddTestCase(new DeterminismTestCase, TestCase::Duration::QUICK);
         AddTestCase(new ObserverTestCase, TestCase::Duration::QUICK);
         AddTestCase(new AdapterGuardsTestCase, TestCase::Duration::QUICK);
