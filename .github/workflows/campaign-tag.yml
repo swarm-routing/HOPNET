@@ -69,5 +69,13 @@ jobs:
             echo "$tag = $sha ($REF), already there" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          gh api -X POST "repos/$REPO/git/refs" -f ref="refs/tags/$tag" -f sha="$sha" --jq .ref
+          if ! gh api -X POST "repos/$REPO/git/refs" -f ref="refs/tags/$tag" -f sha="$sha" --jq .ref; then
+            # Another dispatch may have created it meanwhile: the same commit
+            # is success, any other (or no tag at all) a failure.
+            have=$(gh api "repos/$REPO/commits/refs/tags/$tag" --jq .sha 2>/dev/null || true)
+            if [[ "$have" != "$sha" ]]; then
+              echo "::error::could not create $tag at $sha (now: ${have:-absent})"
+              exit 1
+            fi
+          fi
           echo "$tag = $sha ($REF)" >> "$GITHUB_STEP_SUMMARY"
