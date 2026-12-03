@@ -72,7 +72,7 @@
   "test_most_status": "?",
   "test_most_justification": "The weekly check reads the coverage of main from Codecov: https://github.com/swarm-routing/HOPNET/blob/main/.github/workflows/ns3.yml.",
   "test_continuous_integration_status": "Met",
-  "test_continuous_integration_justification": "GitHub Actions runs the tests on every pull request: https://github.com/swarm-routing/HOPNET/blob/main/.github/workflows/core.yml.",
+  "test_continuous_integration_justification": "GitHub Actions runs the tests on every pull request: https://github.com/swarm-routing/HOPNET/blob/main/.github/workflows/campaign-tag-selftest.yml.",
   "test_policy_status": "Met",
   "test_policy_justification": "New functionality needs tests: https://github.com/swarm-routing/HOPNET/blob/main/AGENTS.md.",
   "tests_are_added_status": "?",
