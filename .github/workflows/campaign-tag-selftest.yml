@@ -1,0 +1,29 @@
+# Copyright (c) 2026 Daniel Joppi (https://github.com/swarm-routing)
+# SPDX-License-Identifier: GPL-2.0-only
+name: Campaign tag self-test
+
+# The self-test of campaign-tag.yml (#288; the org test policy: a workflow is
+# tested by its self-test workflow): tools/bench/campaign-tag.sh --self-test
+# runs the tagging logic against a fake gh, with no network and no token.
+on:
+  pull_request:
+  merge_group:
+  push:
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  selftest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: tools/bench/campaign-tag.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: campaign-tag.sh --self-test
+        run: bash tools/bench/campaign-tag.sh --self-test

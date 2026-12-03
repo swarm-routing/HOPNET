@@ -90,6 +90,13 @@ hopnet minus anthocnet per cell. The dependency commits come from
 rejects a cell whose `##PROV## modules=` dependency commits are not the one
 set the campaign's cells recorded first: do not merge a change to that file's
 `dependencies` while a campaign is in flight, or its later cells are rejected.
+A plan with `freeze: true` avoids that: its cells run at the tag
+`campaign/<generation>`. An agent session cannot create the tag (the proxy
+answers 403), so dispatch `.github/workflows/campaign-tag.yml` first with the
+plan's `generation` and `ref` (#288). It tags the ref's commit on `main` and
+refuses a tag already at another commit, and the plan's first `dispatch`
+adopts the tag. Its logic is `tools/bench/campaign-tag.sh`, whose
+`--self-test` `campaign-tag-selftest.yml` runs on every PR.
 State lives in `.campaign/<generation>/` (git-ignored); a cell's
 artifact is kept 7 days.
 

@@ -1,0 +1,54 @@
+# Copyright (c) 2026 Daniel Joppi (https://github.com/swarm-routing)
+# SPDX-License-Identifier: GPL-2.0-only
+name: Campaign tag
+run-name: campaign/${{ inputs.generation }}
+
+# Why this exists (#288): a campaign plan with `freeze: true` runs every cell
+# at `campaign/<generation>`, the tag `ns3-campaign dispatch` creates at the
+# commit the plan's `ref` names (ns3-tools change_plan.py `frozen_ref`), so
+# the whole campaign runs benchmark-cell.yml as it was at that commit,
+# whatever merges meanwhile. An agent session's token cannot create tags (the
+# proxy answers 403), so dispatch this first, with the plan's `generation`
+# and `ref`; the plan's first `dispatch` finds the tag at that commit and
+# adopts it. Maintainer decision 2026-12-02 (swarm-routing/BeeAdHoc#251,
+# swarm-routing/.github#921).
+#
+# It tags only a commit on main, writes only refs/tags/campaign/*, and never
+# moves a tag: one that already exists at another commit is refused (a moved
+# ref means a new generation), at the same commit it is left as it is.
+on:
+  workflow_dispatch:
+    inputs:
+      generation:
+        description: "The plan's generation ([A-Za-z0-9][A-Za-z0-9._-]*): the tag is campaign/<generation>"
+        required: true
+        type: string
+      ref:
+        description: "The plan's ref: a branch, tag or commit whose commit is on main"
+        required: true
+        default: main
+        type: string
+
+permissions: {}
+
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      # The logic and its self-test live in tools/bench/campaign-tag.sh
+      # (campaign-tag-selftest.yml runs the self-test on every PR).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: tools/bench/campaign-tag.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Tag the ref's commit as campaign/<generation>
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          GENERATION: ${{ inputs.generation }}
+          REF: ${{ inputs.ref }}
+        run: bash tools/bench/campaign-tag.sh "$REPO" "$GENERATION" "$REF"
