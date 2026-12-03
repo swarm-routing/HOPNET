@@ -38,44 +38,17 @@ jobs:
     permissions:
       contents: write
     steps:
+      # The logic and its self-test live in tools/bench/campaign-tag.sh
+      # (campaign-tag-selftest.yml runs the self-test on every PR).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: tools/bench/campaign-tag.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
       - name: Tag the ref's commit as campaign/<generation>
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           GENERATION: ${{ inputs.generation }}
           REF: ${{ inputs.ref }}
-        run: |
-          set -euo pipefail
-          if [[ ! "$GENERATION" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
-            echo "::error::generation '$GENERATION' cannot name a tag"
-            exit 1
-          fi
-          sha=$(gh api "repos/$REPO/commits/$REF" --jq .sha)
-          # On main: main is the commit itself or ahead of it.
-          status=$(gh api "repos/$REPO/compare/$sha...main" --jq .status)
-          if [[ "$status" != identical && "$status" != ahead ]]; then
-            echo "::error::$REF ($sha) is not a commit on main (compare: $status)"
-            exit 1
-          fi
-          tag="campaign/$GENERATION"
-          # commits/<ref> dereferences an annotated tag to its commit; a
-          # lightweight tag already names one.
-          if gh api "repos/$REPO/git/ref/tags/$tag" --silent 2>/dev/null; then
-            have=$(gh api "repos/$REPO/commits/refs/tags/$tag" --jq .sha)
-            if [[ "$have" != "$sha" ]]; then
-              echo "::error::$tag already exists at $have, not at $sha: pre-register a new generation"
-              exit 1
-            fi
-            echo "$tag = $sha ($REF), already there" >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          if ! gh api -X POST "repos/$REPO/git/refs" -f ref="refs/tags/$tag" -f sha="$sha" --jq .ref; then
-            # Another dispatch may have created it meanwhile: the same commit
-            # is success, any other (or no tag at all) a failure.
-            have=$(gh api "repos/$REPO/commits/refs/tags/$tag" --jq .sha 2>/dev/null || true)
-            if [[ "$have" != "$sha" ]]; then
-              echo "::error::could not create $tag at $sha (now: ${have:-absent})"
-              exit 1
-            fi
-          fi
-          echo "$tag = $sha ($REF)" >> "$GITHUB_STEP_SUMMARY"
+        run: bash tools/bench/campaign-tag.sh "$REPO" "$GENERATION" "$REF"

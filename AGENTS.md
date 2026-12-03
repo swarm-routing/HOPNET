@@ -94,7 +94,8 @@ A plan with `freeze: true` avoids that: its cells run at the tag
 answers 403), so dispatch `.github/workflows/campaign-tag.yml` first with the
 plan's `generation` and `ref` (#288). It tags the ref's commit on `main` and
 refuses a tag already at another commit, and the plan's first `dispatch`
-adopts the tag.
+adopts the tag. Its logic is `tools/bench/campaign-tag.sh`, whose
+`--self-test` `campaign-tag-selftest.yml` runs on every PR.
 State lives in `.campaign/<generation>/` (git-ignored); a cell's
 artifact is kept 7 days.
 
