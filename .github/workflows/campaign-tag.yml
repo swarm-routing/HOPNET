@@ -58,7 +58,10 @@ jobs:
             exit 1
           fi
           tag="campaign/$GENERATION"
-          if have=$(gh api "repos/$REPO/git/ref/tags/$tag" --jq .object.sha 2>/dev/null); then
+          # commits/<ref> dereferences an annotated tag to its commit; a
+          # lightweight tag already names one.
+          if gh api "repos/$REPO/git/ref/tags/$tag" --silent 2>/dev/null; then
+            have=$(gh api "repos/$REPO/commits/refs/tags/$tag" --jq .sha)
             if [[ "$have" != "$sha" ]]; then
               echo "::error::$tag already exists at $have, not at $sha: pre-register a new generation"
               exit 1
