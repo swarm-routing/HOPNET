@@ -506,6 +506,7 @@ private:
             {"QueryDetection", c.queryDetection},
             {"QueryOverhearing", c.queryOverhearing},
             {"NoPheromoneIsLinkFailure", c.noPheromoneIsLinkFailure},
+            {"ResumeOnZoneRoute", c.resumeOnZoneRoute},
         };
         for (const auto& [name, want] : booleans)
             NS_TEST_EXPECT_MSG_EQ(boolean(name), want, name);
@@ -1278,6 +1279,55 @@ private:
     }
 };
 
+/// #304: the chain 0-1-2-3, ZoneRadius 3, a flow 0 -> 3 (three hops, inside
+/// the zone) from 10 ms, before any internal ant. Node 0 holds the packets
+/// sent before an internal ant brings node 3 into its IntraRT (no peripheral
+/// node at three hops yet, so no discovery and no InterRT route). (#304's
+/// own five-node run has a diamond 1-{2, 3}-4, where #306's collisions keep
+/// node 4 out of node 0's zone at 828d66c.)
+class ResumeOnZoneRouteTestCase : public TestCase {
+public:
+    ResumeOnZoneRouteTestCase()
+        : TestCase("failure: packets held until the IntraRT finds the destination (#304)") {}
+
+private:
+    void DoRun() override {
+        // The resumed packets leave node 0 in one burst, its first unicast to
+        // node 1: ns-3's ARP pending queue (3 packets by default) would drop
+        // most of it before the radio. Raised for this case, restored after.
+        TypeId::AttributeInformation info;
+        NS_TEST_ASSERT_MSG_EQ(
+            TypeId::LookupByName("ns3::ArpCache").LookupAttributeByName("PendingQueueSize", &info),
+            true, "ArpCache::PendingQueueSize");
+        struct Restore {
+            Ptr<const AttributeValue> value;
+            ~Restore() { Config::SetDefault("ns3::ArpCache::PendingQueueSize", *value); }
+        } restore{info.initialValue};
+        Config::SetDefault("ns3::ArpCache::PendingQueueSize", UintegerValue(64));
+        for (const bool on : {false, true}) {
+            Field f({{0, 0, 0}, {200, 0, 0}, {400, 0, 0}, {600, 0, 0}});
+            f.With("ZoneRadius", UintegerValue(3))
+                .With("ResumeOnZoneRoute", BooleanValue(on))
+                .Flow(0, 3, 0.01, 0.1, 40);
+            FieldRun r;
+            HOPNET_RUN_TWICE(f, 1, 6.0, r);
+            NS_TEST_ASSERT_MSG_EQ(r.sent, 40u, "packets sent");
+            NS_TEST_EXPECT_MSG_GT(Count(r.decisions, 0, kQueue), 0u, "node 0 holds the first ones");
+            NS_TEST_EXPECT_MSG_EQ(Count(r.antTx, 0, kExternal), 0u, "no discovery: no peripheral");
+            NS_TEST_EXPECT_MSG_EQ(r.waiting[0], 0u, "nothing left waiting at node 0");
+            if (!on) {  // the defect as it stands: every held packet waits out the timeout
+                NS_TEST_EXPECT_MSG_EQ(r.routeErrorDrops[0], Count(r.decisions, 0, kQueue),
+                                      "off: node 0 drops every packet it held");
+                NS_TEST_EXPECT_MSG_EQ(r.received + r.routeErrorDrops[0], r.sent,
+                                      "off: the rest reach node 3");
+                continue;
+            }
+            NS_TEST_EXPECT_MSG_EQ(r.routeErrorDrops[0], 0u, "on: node 0 drops none of them");
+            NS_TEST_EXPECT_MSG_EQ(r.received, r.sent, "on: every packet reaches node 3");
+        }
+    }
+};
+
 /// #306, fidelity "Flood jitter": a chain with a diamond, 0-1-2-{3, 4}-5-6,
 /// radius 2. Node 0's only peripheral node is 2, and 2 reaches its peripheral
 /// node 5 through 3 and through 4. Nodes 3 and 4 hear each internal ant of
@@ -1341,6 +1391,7 @@ public:
         AddTestCase(new RepairSucceedsTestCase, TestCase::Duration::QUICK);
         AddTestCase(new RepairFailsTestCase, TestCase::Duration::QUICK);
         AddTestCase(new HeldQueueBoundsTestCase, TestCase::Duration::QUICK);
+        AddTestCase(new ResumeOnZoneRouteTestCase, TestCase::Duration::QUICK);
         AddTestCase(new DiamondDiscoveryTestCase, TestCase::Duration::QUICK);
     }
 };
