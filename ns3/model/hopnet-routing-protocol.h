@@ -22,8 +22,11 @@
 //    node's own through the loopback first, so its transport header is on it).
 //    InterZone::routeData decides: Deliver (DataHeader off, to the transport),
 //    Unicast (DataHeader on, as the call left it, to the next hop), Queue (held
-//    here, Config::repairBufferCapacity packets, each at most
-//    Config::repairBufferTimeout, offered to resume() when an InterRT route to
+//    here, Config::repairBufferCapacity packets, each never sent after
+//    Config::repairBufferTimeout and dropped at the next Hold, Resume or
+//    internal-ant tick after it (so held up to repairBufferTimeout +
+//    internalAntPeriod; with Config::purgeHeldOnExpiry, #305, at its expiry
+//    by a timer), offered to resume() when an InterRT route to
 //    its destination is stored), Drop (through the stack's error callback);
 //    DiscardPending drops what is held for a destination;
 //  - a local repair's wait: InterZone::onRepairTimeout after repairWait;
@@ -144,10 +147,14 @@ private:
     void Resume(swarm::core::NodeAddress dest);
     void Discard(swarm::core::NodeAddress dest);
     void PurgeWaiting();
+    /// With Config::purgeHeldOnExpiry (#305): a timer for the oldest held
+    /// packet's expiry, unless one is set; it purges and sets the next.
+    void ArmPurge();
 
     std::unique_ptr<core::IntraZone> m_intra;
     std::unique_ptr<core::InterZone> m_inter;
     std::deque<Held> m_waiting;
+    bool m_purgeArmed = false;
     // The attributes, one per core::Config field a study varies; each starts
     // at core::Config{}'s value (the constructor) and DoInitialize() hands
     // them to the core. Times in seconds, as in the core.
@@ -169,6 +176,7 @@ private:
     bool m_queryOverhearing;
     double m_queryProcessingDelay;
     bool m_noPheromoneIsLinkFailure;
+    bool m_purgeHeldOnExpiry;
     TracedCallback<uint8_t, bool> m_antTx;
     TracedCallback<uint8_t> m_antOverheard;
 };

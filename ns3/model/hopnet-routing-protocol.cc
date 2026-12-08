@@ -170,6 +170,13 @@ TypeId RoutingProtocol::GetTypeId() {
                           BooleanValue(kDefaults.noPheromoneIsLinkFailure),
                           MakeBooleanAccessor(&RoutingProtocol::m_noPheromoneIsLinkFailure),
                           MakeBooleanChecker())
+            .AddAttribute("PurgeHeldOnExpiry",
+                          "A held data packet is dropped when its RepairBufferTimeout expires, "
+                          "by a timer (#305; fidelity \"Local-repair buffer\"); false = at the "
+                          "next Hold, Resume or internal-ant tick after it.",
+                          BooleanValue(kDefaults.purgeHeldOnExpiry),
+                          MakeBooleanAccessor(&RoutingProtocol::m_purgeHeldOnExpiry),
+                          MakeBooleanChecker())
             .AddTraceSource("AntTx", "An ant this node sent (core::AntType byte, broadcast).",
                             MakeTraceSourceAccessor(&RoutingProtocol::m_antTx),
                             "ns3::hopnet::RoutingProtocol::AntTxCallback")
@@ -201,7 +208,8 @@ RoutingProtocol::RoutingProtocol()
       m_repairBufferTimeout(kDefaults.repairBufferTimeout),
       m_queryDetection(kDefaults.queryDetection), m_queryOverhearing(kDefaults.queryOverhearing),
       m_queryProcessingDelay(kDefaults.queryProcessingDelay),
-      m_noPheromoneIsLinkFailure(kDefaults.noPheromoneIsLinkFailure) {}
+      m_noPheromoneIsLinkFailure(kDefaults.noPheromoneIsLinkFailure),
+      m_purgeHeldOnExpiry(kDefaults.purgeHeldOnExpiry) {}
 
 core::Config RoutingProtocol::CoreConfig() const {
     // The checkers hold the inclusive bounds; what a checker cannot say (a
@@ -236,6 +244,7 @@ core::Config RoutingProtocol::CoreConfig() const {
     c.queryOverhearing = m_queryOverhearing;
     c.queryProcessingDelay = m_queryProcessingDelay;
     c.noPheromoneIsLinkFailure = m_noPheromoneIsLinkFailure;
+    c.purgeHeldOnExpiry = m_purgeHeldOnExpiry;
     return c;
 }
 
@@ -380,7 +389,7 @@ void RoutingProtocol::DropData(const Data& data) {
 }
 
 void RoutingProtocol::Hold(const Data& data, const core::DataHeader& header) {
-    // Config::repairBufferCapacity packets, each at most repairBufferTimeout
+    // Config::repairBufferCapacity packets, none sent after repairBufferTimeout
     // (fidelity, "Local-repair buffer"): the oldest go while it is full, so a
     // capacity lowered at run time holds from the next packet on.
     PurgeWaiting();
@@ -389,6 +398,21 @@ void RoutingProtocol::Hold(const Data& data, const core::DataHeader& header) {
         m_waiting.pop_front();
     }
     m_waiting.push_back(Held{data, std::make_unique<core::DataHeader>(header), Simulator::Now()});
+    ArmPurge();
+}
+
+void RoutingProtocol::ArmPurge() {
+    // m_waiting is oldest first (Hold appends; Resume and Discard keep the
+    // order), so the front expires first. A packet is past its timeout once
+    // Now() - since exceeds it (PurgeWaiting), hence the nanosecond after.
+    if (!m_purgeHeldOnExpiry || m_purgeArmed || m_waiting.empty()) return;
+    const Time due = m_waiting.front().since + Seconds(m_repairBufferTimeout) + NanoSeconds(1);
+    m_purgeArmed = true;
+    Timers().schedule((due - Simulator::Now()).GetSeconds(), [this] {
+        m_purgeArmed = false;
+        PurgeWaiting();
+        ArmPurge();
+    });
 }
 
 void RoutingProtocol::Resume(swarm::core::NodeAddress dest) {

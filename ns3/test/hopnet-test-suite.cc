@@ -505,6 +505,7 @@ private:
             {"QueryDetection", c.queryDetection},
             {"QueryOverhearing", c.queryOverhearing},
             {"NoPheromoneIsLinkFailure", c.noPheromoneIsLinkFailure},
+            {"PurgeHeldOnExpiry", c.purgeHeldOnExpiry},
         };
         for (const auto& [name, want] : booleans)
             NS_TEST_EXPECT_MSG_EQ(boolean(name), want, name);
@@ -1228,10 +1229,11 @@ private:
 /// Org rule 7, fidelity "Local-repair buffer": a source with no route to an
 /// address no node has holds at most RepairBufferCapacity packets, the oldest
 /// dropped through the error callback, none before RepairBufferTimeout, and
-/// none once it is over. The adapter purges an expired packet at the next
-/// Hold, Resume or internal-ant tick (#305), so "over" is checked one
-/// InternalAntPeriod later. A probe packet's Hold, while the held ones are
-/// past half the timeout, is the purge opportunity that must expire nothing.
+/// none once it is over. A probe packet's Hold, while the held ones are past
+/// half the timeout, is the purge opportunity that must expire nothing.
+/// When "over" is (#305): PurgeHeldOnExpiry off (the default), an expired
+/// packet goes at the next Hold, Resume or internal-ant tick, so the bound is
+/// RepairBufferTimeout + InternalAntPeriod; on, at its own expiry.
 class HeldQueueBoundsTestCase : public TestCase {
 public:
     HeldQueueBoundsTestCase()
@@ -1239,18 +1241,27 @@ public:
 
 private:
     void DoRun() override {
+        for (const bool onExpiry : {false, true})
+            Run(onExpiry);
+    }
+    void Run(bool onExpiry) {
         constexpr uint32_t kCapacity = 4;
         constexpr double kTimeout = 1.0;
         constexpr double kLast = 3.0 + 0.01 * 9;  // the tenth packet
         constexpr double kProbe = kLast + 0.8;    // the held ones 0.80-0.83 s old
         const double over = kProbe + kTimeout + ::hopnet::core::Config{}.internalAntPeriod;
+        const double lastExpired = kLast + kTimeout + 0.01;  // all but the probe expired
+        const double expired = kProbe + kTimeout + 0.01;     // every held packet expired
         Field f({{0, 0, 0}, {200, 0, 0}, {400, 0, 0}});
         f.With("RepairBufferCapacity", UintegerValue(kCapacity))
             .With("RepairBufferTimeout", DoubleValue(kTimeout))
+            .With("PurgeHeldOnExpiry", BooleanValue(onExpiry))
             .Flow(0, -1, 3.0, 0.01, 10)
             .SendAt(kProbe)
             .Sample(3.5, 0)
             .Sample(kProbe + 0.01, 0)
+            .Sample(lastExpired, 0)
+            .Sample(expired, 0)
             .Sample(over, 0);
         FieldRun r;
         HOPNET_RUN_TWICE(f, 1, over + 1.0, r);
@@ -1271,6 +1282,24 @@ private:
                               "only the oldest evicted");
         NS_TEST_EXPECT_MSG_EQ(r.dropped[10u - kCapacity].second, r.sentUids[10u - kCapacity],
                               "the seventh packet is the one evicted");
+        if (onExpiry) {  // each at its own expiry
+            NS_TEST_EXPECT_MSG_EQ((r.samples[{lastExpired, 0}].waiting), 1u,
+                                  "on: only the probe left once the others expired");
+            NS_TEST_EXPECT_MSG_EQ((r.samples[{expired, 0}].waiting), 0u,
+                                  "on: none once the probe expired");
+            for (uint32_t k = 10u - kCapacity + 1; k < 11u; ++k) {
+                const double sentAt = k < 10u ? 3.0 + 0.01 * k : kProbe;
+                const int64_t late =
+                    r.dropped[k].first - Seconds(sentAt + kTimeout).GetNanoSeconds();
+                NS_TEST_EXPECT_MSG_EQ(r.dropped[k].second, r.sentUids[k], "in the order sent");
+                NS_TEST_EXPECT_MSG_EQ((late >= 0 && late <= 1000), true,
+                                      "on: dropped within 1 us of its timeout");
+            }
+        } else {  // at the next purge opportunity: node 0's internal-ant tick
+            NS_TEST_EXPECT_MSG_EQ((r.samples[{expired, 0}].waiting), kCapacity,
+                                  "off: still held just after the timeout (the bound is "
+                                  "RepairBufferTimeout + InternalAntPeriod)");
+        }
         NS_TEST_EXPECT_MSG_EQ((r.samples[{over, 0}].waiting), 0u, "none after the timeout");
         NS_TEST_EXPECT_MSG_EQ((r.samples[{over, 0}].drops), 11u, "every packet dropped");
         NS_TEST_EXPECT_MSG_EQ(r.received, 0u, "nothing delivered");

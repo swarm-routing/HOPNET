@@ -99,6 +99,13 @@ struct Config {
     std::size_t repairBufferCapacity = 64;
     Time repairBufferTimeout = 3.0;
 
+    /// The adapter drops a held packet when its repairBufferTimeout expires,
+    /// by a timer for the oldest one (#305). false (the default) = at the next
+    /// Hold, Resume or internal-ant tick after it: a packet is never sent
+    /// after its timeout, but stays held (and counted) up to
+    /// repairBufferTimeout + internalAntPeriod. Fidelity "Local-repair buffer".
+    bool purgeHeldOnExpiry = false;
+
     /// Query control of route discovery: (b)'s skip rule (fidelity "Query
     /// control"), plus, when true, ZRP's query detection and early
     /// termination (#5 (q), maintainer decision 2026-11-13): every node that
