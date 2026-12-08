@@ -31,7 +31,8 @@ ns3/        contrib module `hopnet` (GPL-2.0-only), compiling core/ on swarm-cor
   helper/hopnet-bench-arms.cc      the `hopnet` arm of ns3-tools' routing-compare (built only beside routing-bench)
   examples/hopnet-example.cc       a small RWP MANET; CI's determinism program
   test/hopnet-test-suite.cc        `test.py -s hopnet`: the core tests, both readers' roundtrip and fuzz, a 4-node chain across zones,
-                                   determinism, the observer's trace sources identical with and without
+                                   determinism, the observer's trace sources identical with and without,
+                                   links broken mid-flow: re-route, local repair, held queue (#95)
 docs/       fidelity sheet (thesis section -> implementation), parameters with sources and the unknowns; anchor-verdict.md (the written infeasibility verdict, 2026-11-14)
 tools/bench/campaigns/  campaign plans: smoke.yaml (the change-test smoke against the base), pilot.yaml (the anchor's 5-seed pilot `pilot-1`, #5), pilot-2.yaml (the same after readings (n)–(r), ADR-0002), pilot-3.yaml (the same after readings (s) and (t), ADR-0002 amendment)
 .github/workflows/benchmark-cell.yml   one benchmark cell at a pinned source_sha (reusable-benchmark-cell.yml, build mode); dispatched by ns3-campaign
