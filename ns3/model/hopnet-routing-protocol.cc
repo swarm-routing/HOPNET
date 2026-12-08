@@ -170,6 +170,12 @@ TypeId RoutingProtocol::GetTypeId() {
                           BooleanValue(kDefaults.noPheromoneIsLinkFailure),
                           MakeBooleanAccessor(&RoutingProtocol::m_noPheromoneIsLinkFailure),
                           MakeBooleanChecker())
+            .AddAttribute("FloodJitter",
+                          "A re-broadcast internal forward ant waits U[0, this) seconds first "
+                          "(#306; fidelity \"Flood jitter\"). At least 0; 0 = at once.",
+                          DoubleValue(kDefaults.floodJitter),
+                          MakeDoubleAccessor(&RoutingProtocol::m_floodJitter),
+                          MakeDoubleChecker<double>(0.0))
             .AddTraceSource("AntTx", "An ant this node sent (core::AntType byte, broadcast).",
                             MakeTraceSourceAccessor(&RoutingProtocol::m_antTx),
                             "ns3::hopnet::RoutingProtocol::AntTxCallback")
@@ -201,7 +207,8 @@ RoutingProtocol::RoutingProtocol()
       m_repairBufferTimeout(kDefaults.repairBufferTimeout),
       m_queryDetection(kDefaults.queryDetection), m_queryOverhearing(kDefaults.queryOverhearing),
       m_queryProcessingDelay(kDefaults.queryProcessingDelay),
-      m_noPheromoneIsLinkFailure(kDefaults.noPheromoneIsLinkFailure) {}
+      m_noPheromoneIsLinkFailure(kDefaults.noPheromoneIsLinkFailure),
+      m_floodJitter(kDefaults.floodJitter) {}
 
 core::Config RoutingProtocol::CoreConfig() const {
     // The checkers hold the inclusive bounds; what a checker cannot say (a
@@ -236,6 +243,7 @@ core::Config RoutingProtocol::CoreConfig() const {
     c.queryOverhearing = m_queryOverhearing;
     c.queryProcessingDelay = m_queryProcessingDelay;
     c.noPheromoneIsLinkFailure = m_noPheromoneIsLinkFailure;
+    c.floodJitter = m_floodJitter;
     return c;
 }
 
@@ -307,7 +315,13 @@ void RoutingProtocol::Process(const core::Outcome& o, Data* data, core::DataHead
     for (const auto& d : o.decisions) {
         switch (d.action) {
         case RouteAction::Broadcast:
-            SendAnt(d);
+            if (o.broadcastWait > 0.0) {  // the flood jitter (#306)
+                Timers().schedule(o.broadcastWait, [this, d] {
+                    if (m_intra) SendAnt(d);
+                });
+            } else {
+                SendAnt(d);
+            }
             break;
         case RouteAction::Unicast:
             if (d.message) {

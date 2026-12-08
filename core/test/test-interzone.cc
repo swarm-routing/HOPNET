@@ -866,6 +866,83 @@ void TestDataWire(Checker& c) {
     c.check(decoded > 0, "the fuzz reaches the decoded path");
 }
 
+void TestBordercastDiamond(Checker& c) {
+    // #306: a chain 0-1-2 with a diamond 2-{3, 4}-5, then 6. Node 2 reaches
+    // its peripheral node 5 through two neighbours (3 and 4). On the lossless
+    // radio the bordercast logic finds the way; on 802.11 the copies 3 and 4
+    // re-broadcast together collide (the ns-3 suite's DiamondDiscoveryTestCase),
+    // which Config::floodJitter parts (TestFloodJitter).
+    for (bool delay : {false, true}) {
+        Config cfg;
+        if (!delay) cfg.queryProcessingDelay = 0.0;
+        Net net(cfg);
+        for (auto [a, b] : std::vector<std::pair<NodeAddress, NodeAddress>>{
+                 {0, 1}, {1, 2}, {2, 3}, {2, 4}, {3, 5}, {4, 5}, {5, 6}})
+            net.link(a, b);
+        net.period();
+        c.check(net.intra(2).table().peripheral(2) == std::vector<NodeAddress>{0, 5},
+                "node 2's peripheral nodes are 0 and 5");
+        net.send(0, 6);
+        c.check(targetsSentBy(net, 2) == std::set<NodeAddress>{5},
+                "node 2 bordercasts the discovery to 5 (#306)");
+        c.check(!net.antsOf(AntType::Backward).empty() &&
+                    net.inter(0).table().find(6, net.clock().now()) != nullptr,
+                "the discovery from 0 reaches 6 and 0 stores the route (#306)");
+    }
+}
+
+void TestFloodJitter(Checker& c) {
+    // #306, Config::floodJitter: a relay of the zone-limited flood waits
+    // U[0, J) drawn from the IRng; off (0), it waits nothing and draws nothing.
+    auto relay = [](Time jitter, NodeAddress self) {
+        Config cfg;
+        cfg.floodJitter = jitter;
+        Net net(cfg, 7);
+        net.link(5, self);
+        Ant a{.type = AntType::InternalForward,
+              .source = 5,
+              .seq = 1,
+              .hops = 2,
+              .time = 0.01,
+              .path = VisitedPath(100)};
+        a.path.push(5, 0.01);
+        const Outcome o = net.inter(self).onReceive(a, 5);
+        return std::pair{o, net.intra(self).rng().uniform()};
+    };
+    SeededRng fresh(7);
+    const double first = fresh.uniform();
+    const double second = fresh.uniform();
+    const auto [off, nextOff] = relay(0.0, 3);
+    c.check(off.decisions.size() == 1 && off.decisions[0].action == RouteAction::Broadcast &&
+                off.broadcastWait == 0.0,
+            "off: the relay re-broadcasts at once");
+    c.check(nextOff == first, "off: no draw is made (byte-identical default)");
+    const auto [on, nextOn] = relay(0.01, 3);
+    c.check(on.decisions.size() == 1 && on.decisions[0].action == RouteAction::Broadcast &&
+                on.decisions[0].message == off.decisions[0].message,
+            "on: the same broadcast");
+    c.check(on.broadcastWait == first * 0.01 && on.broadcastWait >= 0.0 && on.broadcastWait < 0.01,
+            "on: it waits U[0, J), the IRng's draw");
+    c.check(nextOn == second, "on: one draw per relay");
+    // The source's own ant (the timer) and a last-hop copy (a backward ant,
+    // unicast) never wait.
+    Config cfg;
+    cfg.floodJitter = 0.01;
+    Net net(cfg, 7);
+    net.link(5, 3);
+    Ant last{.type = AntType::InternalForward,
+             .source = 5,
+             .seq = 1,
+             .hops = 1,
+             .time = 0.01,
+             .path = VisitedPath(100)};
+    last.path.push(5, 0.01);
+    const Outcome o = net.inter(3).onReceive(last, 5);
+    c.check(o.decisions.size() == 1 && o.decisions[0].action == RouteAction::Unicast &&
+                o.broadcastWait == 0.0,
+            "the end of the hop budget answers at once");
+}
+
 void TestInterZoneDeterminism(Checker& c) {
     auto run = [](std::uint64_t seed) {
         Net net = fig41(seed);
