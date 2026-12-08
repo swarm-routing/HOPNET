@@ -18,7 +18,13 @@
 //   its trace sources connected, they agree with the counters, and the ant
 //   kinds are named;
 // - the adapter's guards: no core before the protocol starts, malformed
-//   control payloads and data headers ignored.
+//   control payloads and data headers ignored;
+// - the failure half (#95), on small static topologies where a node moves at
+//   a fixed time: a packet the MAC returns re-routed at a relay
+//   (OnDataUndelivered, ResendData), a local repair at a transit relay that
+//   succeeds (Hold, Resume, the notification ant) and one that fails (the
+//   repair timer, the error ant, Discard), and the held queue's capacity and
+//   timeout (PurgeWaiting); each run twice with the same seed.
 // Through the include path (core/, resolved past the contrib link), not
 // "../../core/...": gcov would collapse that beside the link, not its target.
 #include "test/hopnet-check.h"
@@ -46,8 +52,10 @@
 #include "ns3/wifi-helper.h"
 #include "ns3/yans-wifi-helper.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <map>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -749,6 +757,465 @@ private:
     uint32_t m_delivered = 0;
 };
 
+// --- the adapter's failure half: links that break (#95) ---------------------------
+
+constexpr auto kNotification = static_cast<int>(AntType::Notification);
+constexpr auto kError = static_cast<int>(AntType::Error);
+constexpr auto kQueue = static_cast<int>(swarm::core::RouteAction::Queue);
+constexpr auto kDiscardPending = static_cast<int>(swarm::core::RouteAction::DiscardPending);
+
+/// A node, an ant or action byte: the key of FieldRun's tallies.
+using NodeKind = std::pair<uint32_t, int>;
+
+/// One node at one Field::Sample checkpoint.
+struct Checkpoint {
+    uint32_t waiting = 0;  ///< Waiting()
+    uint32_t interRt = 0;  ///< InterRtRecords()
+    uint64_t drops = 0;    ///< the node's routeErrorDrops so far
+};
+
+/// What one run of a Field observed. Per node, keyed by its index; times in ns.
+struct FieldRun {
+    std::vector<std::string>
+        trace;  ///< ant sends and receptions, data decisions, drops, deliveries
+    uint64_t txDigest = 0xcbf29ce484222325ull;  ///< every IP packet sent, as ChainRun's
+    uint32_t sent = 0;
+    uint32_t received = 0;
+    uint32_t receivedAfterBreak = 0;         ///< sent at or after the last Move
+    std::map<NodeKind, uint64_t> antTx;      ///< AntTx (node, core::AntType byte)
+    std::map<NodeKind, uint64_t> antRx;      ///< ControlRx (node, kind)
+    std::map<NodeKind, uint64_t> decisions;  ///< DataDecision (node, RouteAction)
+    std::map<NodeKind, int64_t> firstAntTx;
+    std::map<NodeKind, int64_t> firstAntRx;
+    std::map<NodeKind, int64_t> firstDecision;
+    /// Ipv4L3Protocol's Drop trace with DROP_ROUTE_ERROR: a data packet dropped
+    /// through the stack's error callback (DropData).
+    std::map<uint32_t, uint64_t> routeErrorDrops;
+    /// Flow packets a node put on the air more than once (the same packet uid
+    /// again: ResendData after OnDataUndelivered), and how many of them the
+    /// destination received.
+    std::map<uint32_t, uint64_t> resent;
+    uint32_t resentDelivered = 0;
+    std::map<uint32_t, uint32_t> maxWaiting;  ///< Waiting(), sampled every 10 ms
+    std::map<uint32_t, uint32_t> waiting;     ///< Waiting() at the end
+    std::map<uint32_t, uint32_t> interRt;     ///< InterRtRecords() at the end
+    /// RouteChanged at the flow's source for the flow's destination: (time, added).
+    std::vector<std::pair<int64_t, bool>> srcRoutes;
+    std::map<std::pair<double, uint32_t>, Checkpoint> samples;  ///< (time s, node)
+};
+
+uint64_t Count(const std::map<NodeKind, uint64_t>& m, uint32_t node, int kind) {
+    const auto it = m.find({node, kind});
+    return it == m.end() ? 0 : it->second;
+}
+
+/// Static nodes at given positions on 802.11b with a 250 m range (as the
+/// chain), a UDP flow, and links broken at fixed times by moving a node (#95).
+/// Same seed, same run (org rule 5).
+class Field {
+public:
+    explicit Field(std::vector<Vector> positions) : m_positions(std::move(positions)) {}
+    Field& With(const std::string& name, const AttributeValue& value) {
+        m_attributes.emplace_back(name, value.Copy());
+        return *this;
+    }
+    /// `packets` from node `src` to node `dst` (dst < 0: to an address no node
+    /// has), one every `interval` seconds from `start`.
+    Field& Flow(uint32_t src, int dst, double start, double interval, uint32_t packets) {
+        m_src = src;
+        m_dstIndex = dst;
+        m_start = start;
+        m_interval = interval;
+        m_packets = packets;
+        return *this;
+    }
+    /// At `t`, node `node` moves to `to`: its links to nodes now out of range break.
+    Field& Move(double t, uint32_t node, Vector to) {
+        m_moves.push_back({t, node, to});
+        return *this;
+    }
+    /// At `t`, node `node` moves 10 km away: every link it had breaks.
+    Field& Break(double t, uint32_t node) {
+        return Move(t, node, Vector(10000.0 + 1000.0 * node, 10000.0, 0.0));
+    }
+    /// Records node `node` at `t` (FieldRun::samples).
+    Field& Sample(double t, uint32_t node) {
+        m_checkpoints.emplace_back(t, node);
+        return *this;
+    }
+
+    FieldRun Run(uint32_t seed, double stop) {
+        SwarmCoreSeed(seed);
+        const auto n = static_cast<uint32_t>(m_positions.size());
+        NodeContainer nodes;
+        nodes.Create(n);
+        MobilityHelper mobility;
+        Ptr<ListPositionAllocator> pos = CreateObject<ListPositionAllocator>();
+        for (const Vector& v : m_positions)
+            pos->Add(v);
+        mobility.SetPositionAllocator(pos);
+        mobility.SetMobilityModel("ns3::ConstantPositionMobilityModel");
+        mobility.Install(nodes);
+        WifiHelper wifi;
+        wifi.SetStandard(WIFI_STANDARD_80211b);
+        wifi.SetRemoteStationManager("ns3::ConstantRateWifiManager", "DataMode",
+                                     StringValue("DsssRate2Mbps"), "ControlMode",
+                                     StringValue("DsssRate1Mbps"));
+        YansWifiChannelHelper channel;
+        channel.SetPropagationDelay("ns3::ConstantSpeedPropagationDelayModel");
+        channel.AddPropagationLoss("ns3::RangePropagationLossModel", "MaxRange",
+                                   DoubleValue(250.0));
+        YansWifiPhyHelper phy;
+        phy.SetChannel(channel.Create());
+        WifiMacHelper mac;
+        mac.SetType("ns3::AdhocWifiMac");
+        NetDeviceContainer devs = wifi.Install(phy, mac, nodes);
+
+        HopnetHelper hopnet;
+        for (const auto& [name, value] : m_attributes)
+            hopnet.Set(name, *value);
+        hopnet.Install(nodes);
+        Ipv4AddressHelper a;
+        a.SetBase("10.1.0.0", "255.255.255.0");
+        Ipv4InterfaceContainer ifs = a.Assign(devs);
+        int64_t stream = hopnet.AssignStreams(nodes, 0);
+        stream += WifiHelper::AssignStreams(devs, stream);
+        InternetStackHelper().AssignStreams(nodes, stream);
+
+        m_run = FieldRun{};
+        m_nodes = nodes;
+        m_dst = m_dstIndex >= 0 ? ifs.GetAddress(static_cast<uint32_t>(m_dstIndex))
+                                : Ipv4Address("10.1.0.250");
+        m_breakAt = Seconds(0);  // the last move breaks the link a case is about
+        for (const auto& m : m_moves)
+            m_breakAt = std::max(m_breakAt, Seconds(m.t));
+        m_uids.clear();
+        m_resentUids.clear();
+        for (uint32_t i = 0; i < n; ++i) {
+            const std::string ctx = std::to_string(i);
+            Ptr<ns3::hopnet::RoutingProtocol> p = Proto(i);
+            p->TraceConnect("AntTx", ctx, MakeCallback(&Field::AntTx, this));
+            p->TraceConnect("ControlRx", ctx, MakeCallback(&Field::ControlRx, this));
+            p->TraceConnect("DataDecision", ctx, MakeCallback(&Field::DataDecision, this));
+            p->TraceConnect("RouteChanged", ctx, MakeCallback(&Field::RouteChanged, this));
+            Ptr<Ipv4L3Protocol> l3 = nodes.Get(i)->GetObject<Ipv4L3Protocol>();
+            l3->TraceConnect("Tx", ctx, MakeCallback(&Field::IpTx, this));
+            l3->TraceConnect("Drop", ctx, MakeCallback(&Field::IpDrop, this));
+        }
+        if (m_dstIndex >= 0) {
+            Ptr<Socket> sink = Socket::CreateSocket(nodes.Get(static_cast<uint32_t>(m_dstIndex)),
+                                                    UdpSocketFactory::GetTypeId());
+            sink->Bind(InetSocketAddress(Ipv4Address::GetAny(), kDataPort));
+            sink->SetRecvCallback(MakeCallback(&Field::Receive, this));
+        }
+        m_srcSocket = Socket::CreateSocket(nodes.Get(m_src), UdpSocketFactory::GetTypeId());
+        for (uint32_t k = 0; k < m_packets; ++k)
+            Simulator::Schedule(Seconds(m_start + m_interval * k), &Field::Send, this);
+        for (const auto& m : m_moves) {
+            Ptr<MobilityModel> mm = nodes.Get(m.node)->GetObject<MobilityModel>();
+            Simulator::Schedule(Seconds(m.t), [mm, to = m.to] { mm->SetPosition(to); });
+        }
+        for (const auto& [t, node] : m_checkpoints) {
+            Simulator::Schedule(Seconds(t), [this, t, node] {
+                m_run.samples[{t, node}] = {Proto(node)->Waiting(), Proto(node)->InterRtRecords(),
+                                            m_run.routeErrorDrops[node]};
+            });
+        }
+        for (Time t = MilliSeconds(10); t < Seconds(stop); t += MilliSeconds(10)) {
+            Simulator::Schedule(t, [this, n] {
+                for (uint32_t i = 0; i < n; ++i)
+                    m_run.maxWaiting[i] = std::max(m_run.maxWaiting[i], Proto(i)->Waiting());
+            });
+        }
+        Simulator::Stop(Seconds(stop));
+        Simulator::Run();
+        for (uint32_t i = 0; i < n; ++i) {
+            m_run.waiting[i] = Proto(i)->Waiting();
+            m_run.interRt[i] = Proto(i)->InterRtRecords();
+        }
+        m_srcSocket = nullptr;
+        m_nodes = NodeContainer();
+        Simulator::Destroy();
+        return m_run;
+    }
+
+private:
+    struct Moved {
+        double t;
+        uint32_t node;
+        Vector to;
+    };
+
+    static uint32_t Index(const std::string& context) {
+        return static_cast<uint32_t>(std::stoul(context));
+    }
+    static int64_t Now() { return Simulator::Now().GetNanoSeconds(); }
+    Ptr<ns3::hopnet::RoutingProtocol> Proto(uint32_t i) const {
+        return m_nodes.Get(i)->GetObject<ns3::hopnet::RoutingProtocol>();
+    }
+    void Log(const std::string& node, const std::string& what) {
+        std::ostringstream os;
+        os << Now() << " n" << node << " " << what;
+        m_run.trace.push_back(os.str());
+    }
+    void AntTx(std::string node, uint8_t type, bool broadcast) {
+        ++m_run.antTx[{Index(node), type}];
+        m_run.firstAntTx.try_emplace({Index(node), type}, Now());
+        Log(node, "tx ant " + std::to_string(type) + (broadcast ? " bcast" : " ucast"));
+    }
+    void ControlRx(std::string node, uint8_t kind, uint32_t) {
+        ++m_run.antRx[{Index(node), kind}];
+        m_run.firstAntRx.try_emplace({Index(node), kind}, Now());
+        Log(node, "rx ant " + std::to_string(kind));
+    }
+    void DataDecision(std::string node, Ipv4Address dest, swarm::core::RouteAction a) {
+        const int action = static_cast<int>(a);
+        ++m_run.decisions[{Index(node), action}];
+        m_run.firstDecision.try_emplace({Index(node), action}, Now());
+        std::ostringstream os;
+        os << "data " << action << " to " << dest;
+        Log(node, os.str());
+    }
+    void RouteChanged(std::string node, Ipv4Address dest, Ipv4Address, bool added) {
+        if (Index(node) == m_src && dest == m_dst) m_run.srcRoutes.emplace_back(Now(), added);
+    }
+    void IpTx(std::string node, Ptr<const Packet> p, Ptr<Ipv4>, uint32_t interface) {
+        for (char ch : node)
+            m_run.txDigest = (m_run.txDigest ^ static_cast<uint8_t>(ch)) * 0x100000001b3ull;
+        for (uint8_t b : Bytes(p))
+            m_run.txDigest = (m_run.txDigest ^ b) * 0x100000001b3ull;
+        // Only the flow's packets on the air: ants go to a neighbour, and
+        // interface 0 is the loopback a node's own data takes first.
+        Ipv4Header ip;
+        p->PeekHeader(ip);
+        if (ip.GetDestination() != m_dst || interface == 0) return;
+        if (++m_uids[{Index(node), p->GetUid()}] == 2) {
+            ++m_run.resent[Index(node)];
+            m_resentUids.insert(p->GetUid());
+            Log(node, "resent data");
+        }
+    }
+    void IpDrop(std::string node, const Ipv4Header&, Ptr<const Packet>,
+                Ipv4L3Protocol::DropReason reason, Ptr<Ipv4>, uint32_t) {
+        if (reason != Ipv4L3Protocol::DROP_ROUTE_ERROR) return;
+        ++m_run.routeErrorDrops[Index(node)];
+        Log(node, "drop data");
+    }
+    void Send() {
+        ++m_run.sent;
+        m_srcSocket->SendTo(Create<Packet>(64), 0, InetSocketAddress(m_dst, kDataPort));
+    }
+    void Receive(Ptr<Socket> s) {
+        while (Ptr<Packet> p = s->Recv()) {
+            ++m_run.received;
+            if (Simulator::Now() >= m_breakAt) ++m_run.receivedAfterBreak;
+            if (m_resentUids.count(p->GetUid())) ++m_run.resentDelivered;
+            Log(std::to_string(m_dstIndex), "rx data");
+        }
+    }
+
+    std::vector<Vector> m_positions;
+    std::vector<std::pair<std::string, Ptr<AttributeValue>>> m_attributes;
+    uint32_t m_src = 0;
+    int m_dstIndex = 0;
+    double m_start = 0;
+    double m_interval = 1;
+    uint32_t m_packets = 0;
+    std::vector<Moved> m_moves;
+    std::vector<std::pair<double, uint32_t>> m_checkpoints;
+
+    FieldRun m_run;
+    NodeContainer m_nodes;
+    Ptr<Socket> m_srcSocket;
+    Ipv4Address m_dst;
+    Time m_breakAt;
+    std::map<std::pair<uint32_t, uint64_t>, uint32_t> m_uids;
+    std::set<uint64_t> m_resentUids;
+};
+
+/// Runs `field` twice with `seed`: the same trace and the same bytes on the
+/// air both times (org rule 5); returns the first run.
+#define HOPNET_RUN_TWICE(field, seed, stop, out)                                                   \
+    do {                                                                                           \
+        out = (field).Run(seed, stop);                                                             \
+        const FieldRun again_ = (field).Run(seed, stop);                                           \
+        NS_TEST_ASSERT_MSG_GT(out.trace.size(), 0u, "something happened");                         \
+        NS_TEST_EXPECT_MSG_EQ((out.trace == again_.trace), true, "same seed twice: same trace");   \
+        NS_TEST_EXPECT_MSG_EQ(out.txDigest, again_.txDigest, "same seed twice: same bytes");       \
+    } while (false)
+
+/// #5 (e), fidelity "How a broken link is detected": a data packet the MAC
+/// returns at a relay takes another neighbour with pheromone toward its
+/// target. Node 1 relays an intra-zone flow 0 -> 2 and reaches node 2 directly
+/// and through node 3. Node 2 starts out of node 1's range, so node 1 learns
+/// it through node 3 first (with both links up, node 3's re-broadcast of node
+/// 2's internal ant leaves at the instant node 1's does, and node 1 never hears
+/// it); at 6 s node 2 comes within range, at 8 s it leaves again, while data
+/// flows.
+class RerouteTestCase : public TestCase {
+public:
+    RerouteTestCase()
+        : TestCase("failure: a packet the MAC returns at a relay takes the other neighbour") {}
+
+private:
+    void DoRun() override {
+        Field f({{0, 0, 0}, {200, 0, 0}, {450, 100, 0}, {300, 150, 0}});
+        f.Flow(0, 2, 6.5, 0.1, 30)
+            .Move(6.0, 2, Vector(400, 0, 0))
+            .Move(8.0, 2, Vector(450, 100, 0));
+        FieldRun r;
+        HOPNET_RUN_TWICE(f, 1, 10.0, r);
+        NS_TEST_ASSERT_MSG_EQ(r.sent, 30u, "packets sent");
+        // OnDataUndelivered -> onDataSendFailure -> ResendData through node 3.
+        NS_TEST_EXPECT_MSG_GT(r.resent[1], 0u, "node 1 resends a packet the MAC gave back");
+        NS_TEST_EXPECT_MSG_GT(r.resentDelivered, 0u, "a resent packet reaches node 2");
+        NS_TEST_EXPECT_MSG_EQ(r.received, r.sent, "every packet delivered");
+        NS_TEST_EXPECT_MSG_GT(r.receivedAfterBreak, 0u, "delivered after the link broke");
+        // Another neighbour had pheromone: no drop, no hold, no repair.
+        NS_TEST_EXPECT_MSG_EQ(r.routeErrorDrops[1], 0u, "node 1 drops nothing");
+        NS_TEST_EXPECT_MSG_EQ(r.maxWaiting[1], 0u, "node 1 holds nothing");
+        NS_TEST_EXPECT_MSG_EQ(Count(r.decisions, 1, kQueue), 0u, "no local repair at node 1");
+    }
+};
+
+/// The chain 0-1-2-3-4 (the flow 0 -> 4 is inter-zone: Path <0, 2, 4>) with
+/// a detour below it from node 1: 5 (200,-240), 6 (400,-360), and, when
+/// `reachable`, 7 (600,-240), a neighbour of node 3. At 6 s node 2 leaves:
+/// node 1, a transit relay toward Path node 2 with no other neighbour toward
+/// it, starts a local repair (#5 (i), (m)).
+Field RepairField(bool reachable) {
+    std::vector<Vector> p = {{0, 0, 0},   {200, 0, 0},    {400, 0, 0},   {600, 0, 0},
+                             {800, 0, 0}, {200, -240, 0}, {400, -360, 0}};
+    if (reachable) p.emplace_back(600, -240, 0);
+    Field f(p);
+    f.Flow(0, 4, 3.0, 0.2, 40).Break(6.0, 2).Sample(5.9, 0).Sample(6.5, 1);
+    return f;
+}
+
+/// §4.3 and #5 (i)-(k), (m): the repair ant finds node 4 through the detour;
+/// the packet the MAC gave back waits at node 1 and goes on the repaired
+/// route, and the notification ant makes the source replace its record.
+class RepairSucceedsTestCase : public TestCase {
+public:
+    RepairSucceedsTestCase()
+        : TestCase("failure: a local repair at a transit relay succeeds, the source is notified") {}
+
+private:
+    void DoRun() override {
+        Field f = RepairField(true);
+        FieldRun r;
+        HOPNET_RUN_TWICE(f, 1, 12.0, r);
+        NS_TEST_ASSERT_MSG_EQ(r.sent, 40u, "packets sent");
+        NS_TEST_EXPECT_MSG_EQ((r.samples[{5.9, 0}].interRt), 1u,
+                              "node 0's record before the break");
+        // The failed packet is held (Hold) while the repair ant searches.
+        NS_TEST_EXPECT_MSG_GT(Count(r.decisions, 1, kQueue), 0u, "node 1 queues the packet");
+        NS_TEST_EXPECT_MSG_GT(r.maxWaiting[1], 0u, "node 1 holds it");
+        NS_TEST_EXPECT_MSG_GT(Count(r.antTx, 1, kExternal), 0u, "node 1 sends a repair ant");
+        // The backward ant: Resume -> resume() -> SendData -> ResendData.
+        NS_TEST_EXPECT_MSG_GT(r.resent[1], 0u, "node 1 resends the held packet");
+        NS_TEST_EXPECT_MSG_GT(r.resentDelivered, 0u, "it reaches node 4 on the repaired route");
+        NS_TEST_EXPECT_MSG_EQ(r.received, r.sent, "every packet delivered");
+        NS_TEST_EXPECT_MSG_GT(r.receivedAfterBreak, 0u, "delivered after the link broke");
+        // (j), (k): the notification ant reaches the source, which replaces
+        // its record (removed and added at that instant).
+        NS_TEST_EXPECT_MSG_GT(Count(r.antTx, 1, kNotification), 0u, "a notification ant");
+        NS_TEST_ASSERT_MSG_EQ((r.firstAntRx.count({0, kNotification})), 1u, "it reaches node 0");
+        const int64_t notified = r.firstAntRx.at({0, kNotification});
+        uint32_t removed = 0;
+        uint32_t added = 0;
+        for (const auto& [t, add] : r.srcRoutes)
+            if (t == notified) ++(add ? added : removed);
+        NS_TEST_EXPECT_MSG_EQ(removed, 1u, "node 0 removes its record on the notification");
+        NS_TEST_EXPECT_MSG_EQ(added, 1u, "and stores the spliced route");
+        NS_TEST_EXPECT_MSG_EQ(r.interRt[0], 1u, "node 0 keeps one record");
+        NS_TEST_EXPECT_MSG_EQ(Count(r.antTx, 1, kError), 0u, "no error ant");
+        NS_TEST_EXPECT_MSG_EQ(r.waiting[1], 0u, "nothing left waiting at node 1");
+    }
+};
+
+/// §4.3 and #5 (l), (m): no way to node 4 (the detour ends at node 6). The
+/// repair waits Config::repairTimeout (a transit relay has no delay estimate,
+/// fidelity "Local-repair wait"), then the error ant tells the source, which
+/// removes its record, and the held packets are dropped (DiscardPending).
+class RepairFailsTestCase : public TestCase {
+public:
+    RepairFailsTestCase()
+        : TestCase("failure: a local repair that finds nothing ends in an error ant and a drop") {}
+
+private:
+    void DoRun() override {
+        Field f = RepairField(false);
+        FieldRun r;
+        HOPNET_RUN_TWICE(f, 1, 12.0, r);
+        NS_TEST_ASSERT_MSG_EQ(r.sent, 40u, "packets sent");
+        NS_TEST_EXPECT_MSG_EQ((r.samples[{5.9, 0}].interRt), 1u,
+                              "node 0's record before the break");
+        NS_TEST_EXPECT_MSG_GT(Count(r.antTx, 1, kExternal), 0u, "node 1 sends a repair ant");
+        NS_TEST_EXPECT_MSG_GT((r.samples[{6.5, 1}].waiting), 0u, "node 1 holds packets meanwhile");
+        // The repair timer fires after the wait: DiscardPending, the error ant.
+        NS_TEST_ASSERT_MSG_EQ((r.firstDecision.count({1, kQueue})), 1u, "the repair starts");
+        NS_TEST_ASSERT_MSG_EQ((r.firstDecision.count({1, kDiscardPending})), 1u, "and is given up");
+        const int64_t wait =
+            r.firstDecision.at({1, kDiscardPending}) - r.firstDecision.at({1, kQueue});
+        NS_TEST_EXPECT_MSG_EQ(wait,
+                              Seconds(::hopnet::core::Config{}.repairTimeout).GetNanoSeconds(),
+                              "after Config::repairTimeout");
+        NS_TEST_ASSERT_MSG_EQ((r.firstAntTx.count({1, kError})), 1u, "node 1 sends an error ant");
+        NS_TEST_EXPECT_MSG_EQ((r.firstAntTx.at({1, kError})),
+                              (r.firstDecision.at({1, kDiscardPending})), "at the end of the wait");
+        NS_TEST_EXPECT_MSG_EQ(Count(r.antTx, 1, kNotification), 0u, "no notification ant");
+        // Discard: what node 1 held is dropped through the error callback.
+        NS_TEST_EXPECT_MSG_GT(r.routeErrorDrops[1], 0u, "node 1 drops what it held");
+        NS_TEST_EXPECT_MSG_EQ(r.waiting[1], 0u, "nothing left waiting at node 1");
+        // The source removes its record for node 4 when the error ant arrives.
+        NS_TEST_ASSERT_MSG_EQ((r.firstAntRx.count({0, kError})), 1u,
+                              "the error ant reaches node 0");
+        bool removed = false;
+        for (const auto& [t, add] : r.srcRoutes)
+            removed = removed || (!add && t == r.firstAntRx.at({0, kError}));
+        NS_TEST_EXPECT_MSG_EQ(removed, true, "node 0 removes its record on the error ant");
+        NS_TEST_EXPECT_MSG_EQ(r.interRt[0], 0u, "and holds none at the end");
+        NS_TEST_EXPECT_MSG_EQ(r.receivedAfterBreak, 0u, "nothing reaches node 4 after the break");
+    }
+};
+
+/// Org rule 7, fidelity "Local-repair buffer": a source with no route to an
+/// address no node has holds at most RepairBufferCapacity packets (the oldest
+/// dropped through the error callback), and none once RepairBufferTimeout is
+/// over. The adapter purges an expired packet at the next Hold, Resume or
+/// internal-ant tick (#305), so "over" is checked one InternalAntPeriod
+/// later.
+class HeldQueueBoundsTestCase : public TestCase {
+public:
+    HeldQueueBoundsTestCase()
+        : TestCase("failure: the held queue keeps RepairBufferCapacity and RepairBufferTimeout") {}
+
+private:
+    void DoRun() override {
+        constexpr uint32_t kCapacity = 4;
+        constexpr double kTimeout = 1.0;
+        constexpr double kLast = 3.0 + 0.01 * 9;  // the tenth packet
+        const double over = kLast + kTimeout + ::hopnet::core::Config{}.internalAntPeriod;
+        Field f({{0, 0, 0}, {200, 0, 0}, {400, 0, 0}});
+        f.With("RepairBufferCapacity", UintegerValue(kCapacity))
+            .With("RepairBufferTimeout", DoubleValue(kTimeout))
+            .Flow(0, -1, 3.0, 0.01, 10)
+            .Sample(3.5, 0)
+            .Sample(over, 0);
+        FieldRun r;
+        HOPNET_RUN_TWICE(f, 1, over + 1.0, r);
+        NS_TEST_ASSERT_MSG_EQ(r.sent, 10u, "packets sent");
+        NS_TEST_EXPECT_MSG_GT(Count(r.decisions, 0, kQueue), 0u, "node 0 queues them");
+        NS_TEST_EXPECT_MSG_EQ(r.maxWaiting[0], kCapacity, "never more than the capacity");
+        NS_TEST_EXPECT_MSG_EQ((r.samples[{3.5, 0}].waiting), kCapacity, "full");
+        NS_TEST_EXPECT_MSG_EQ((r.samples[{3.5, 0}].drops), 10u - kCapacity, "the oldest dropped");
+        NS_TEST_EXPECT_MSG_EQ((r.samples[{over, 0}].waiting), 0u, "none after the timeout");
+        NS_TEST_EXPECT_MSG_EQ((r.samples[{over, 0}].drops), 10u, "every packet dropped");
+        NS_TEST_EXPECT_MSG_EQ(r.received, 0u, "nothing delivered");
+    }
+};
+
 class HopnetTestSuite : public TestSuite {
 public:
     HopnetTestSuite() : TestSuite("hopnet", Type::UNIT) {
@@ -765,6 +1232,10 @@ public:
         AddTestCase(new AdapterGuardsTestCase, TestCase::Duration::QUICK);
         AddTestCase(new InputGuardsTestCase, TestCase::Duration::QUICK);
         AddTestCase(new DeterministicMathTestCase, TestCase::Duration::QUICK);
+        AddTestCase(new RerouteTestCase, TestCase::Duration::QUICK);
+        AddTestCase(new RepairSucceedsTestCase, TestCase::Duration::QUICK);
+        AddTestCase(new RepairFailsTestCase, TestCase::Duration::QUICK);
+        AddTestCase(new HeldQueueBoundsTestCase, TestCase::Duration::QUICK);
     }
 };
 
