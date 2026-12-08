@@ -26,8 +26,10 @@
 //    Config::repairBufferTimeout and dropped at the next Hold, Resume or
 //    internal-ant tick after it (so held up to repairBufferTimeout +
 //    internalAntPeriod; with Config::purgeHeldOnExpiry, #305, at its expiry
-//    by a timer), offered to resume() when an InterRT route to
-//    its destination is stored), Drop (through the stack's error callback);
+//    by a timer), offered to resume() when an InterRT route to its
+//    destination is stored, or, with Config::resumeOnZoneRoute (#304), when
+//    an internal ant brings it into the IntraRT: Outcome::routeReady),
+//    Drop (through the stack's error callback);
 //    DiscardPending drops what is held for a destination;
 //  - a local repair's wait: InterZone::onRepairTimeout after repairWait;
 //  - a bordercast's query-processing delay (#5 (t)): InterZone::onQueryDelay
@@ -176,6 +178,7 @@ private:
     bool m_queryOverhearing;
     double m_queryProcessingDelay;
     bool m_noPheromoneIsLinkFailure;
+    bool m_resumeOnZoneRoute;
     bool m_purgeHeldOnExpiry;
     TracedCallback<uint8_t, bool> m_antTx;
     TracedCallback<uint8_t> m_antOverheard;

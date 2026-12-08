@@ -170,6 +170,13 @@ TypeId RoutingProtocol::GetTypeId() {
                           BooleanValue(kDefaults.noPheromoneIsLinkFailure),
                           MakeBooleanAccessor(&RoutingProtocol::m_noPheromoneIsLinkFailure),
                           MakeBooleanChecker())
+            .AddAttribute("ResumeOnZoneRoute",
+                          "Held data is re-offered when an internal ant brings its destination "
+                          "into the IntraRT (#304; fidelity \"Held data when the destination "
+                          "enters the zone\"); false = only on an InterRT route.",
+                          BooleanValue(kDefaults.resumeOnZoneRoute),
+                          MakeBooleanAccessor(&RoutingProtocol::m_resumeOnZoneRoute),
+                          MakeBooleanChecker())
             .AddAttribute("PurgeHeldOnExpiry",
                           "A held data packet is dropped when its RepairBufferTimeout expires, "
                           "by a timer (#305; fidelity \"Local-repair buffer\"); false = at the "
@@ -209,6 +216,7 @@ RoutingProtocol::RoutingProtocol()
       m_queryDetection(kDefaults.queryDetection), m_queryOverhearing(kDefaults.queryOverhearing),
       m_queryProcessingDelay(kDefaults.queryProcessingDelay),
       m_noPheromoneIsLinkFailure(kDefaults.noPheromoneIsLinkFailure),
+      m_resumeOnZoneRoute(kDefaults.resumeOnZoneRoute),
       m_purgeHeldOnExpiry(kDefaults.purgeHeldOnExpiry) {}
 
 core::Config RoutingProtocol::CoreConfig() const {
@@ -244,6 +252,7 @@ core::Config RoutingProtocol::CoreConfig() const {
     c.queryOverhearing = m_queryOverhearing;
     c.queryProcessingDelay = m_queryProcessingDelay;
     c.noPheromoneIsLinkFailure = m_noPheromoneIsLinkFailure;
+    c.resumeOnZoneRoute = m_resumeOnZoneRoute;
     c.purgeHeldOnExpiry = m_purgeHeldOnExpiry;
     return c;
 }
