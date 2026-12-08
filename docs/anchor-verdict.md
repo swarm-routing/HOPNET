@@ -12,6 +12,16 @@ anchor itself was not run. HOPNET golden rule 12 and org golden rule 6 apply:
 - the implementation and every reading stay in the repository, behind their
   switches.
 
+**Note, 2026-12-08: the image.** The pilots ran on `ns3-dev:3.48-optimized`
+with routing-bench at ns3-tools `3d279b8`. The maintainer's decision of
+2026-12-08 moves every campaign to one shared ns-3.49 image and harness
+(https://github.com/swarm-routing/.github/issues/1197#issuecomment-7517798833).
+Under its point 3 this verdict keeps its record as run, and it needs one
+confirmation run on the shared pins, under the cross-image rule of
+swarm-routing/AntHocNet `docs/benchmarks/methodology.md`, before it counts as
+a release result. That run is
+[#302](https://github.com/swarm-routing/HOPNET/issues/302); it has not run.
+
 The pilot pre-registrations, results and decisions are in the
 [#5](https://github.com/swarm-routing/HOPNET/issues/5) thread, linked below.
 The reconstruction it tested is [`fidelity.md`](fidelity.md). Every number

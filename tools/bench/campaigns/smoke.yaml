@@ -7,10 +7,15 @@
 # and the near-static mesh at pause 300 s), with hopnet alone in the harness and
 # 20 seeds (1-20) in two jobs of 10 per cell (blocks: --firstRun=1 and 11; a
 # grid-rwp seed took 244 s on one core, #5, so 20 in one job would come close
-# to the 6 h job ceiling on a slower runner). Both arms run on ns3-dev
-# 3.49-optimized (e0719a5) by digest: ns-3's release profile on the release
-# ns-3 supports (swarm-routing/sim-containers#254). The pilots stay on
-# 3.48-optimized (fb7596b), the image their recorded numbers were measured on.
+# to the 6 h job ceiling on a slower runner). Both arms run on the org's
+# shared benchmark image by digest, ns3-dev 3.49-optimized (adf4c85), with
+# routing-bench at sim-tools 5c2e6b9 (benchmark-cell.yml): the maintainer's
+# decision of 2026-12-08, one image and one harness for every protocol
+# (https://github.com/swarm-routing/.github/issues/1197#issuecomment-7517798833).
+# smoke-47db292 and smoke-f3a9465 ran on the earlier 3.49-optimized build
+# (2fb198a) and ns3-tools 3d279b8, as their cells' ##PROV## lines record. The
+# pilots stay on 3.48-optimized, the image their recorded numbers were
+# measured on.
 #
 # For a PR: copy this plan, set `generation` to a new id and `pins` to the
 # PR's base and head commits, then (ns3-tools checked out next to this repo):
@@ -44,7 +49,7 @@ workflow: benchmark-cell.yml
 program: routing-compare
 cap: 4
 control: base
-image: ghcr.io/swarm-routing/ns3-dev@sha256:2fb198aa6761595b09716e347d1690f8fe6061dc88acd3e6b0f8cb47e4d70c96
+image: ghcr.io/swarm-routing/ns3-dev@sha256:adf4c856ebf6942ebf3006d1cc12e911ef36257f2cfd96492d8a7b44eeb79b6b
 pins:
   base: {source_sha: 721c54abc3218fbcefb32ccfb77cd24fbdb83a84}
   head: {source_sha: 47db2925dda03a981d442c31882d0f17950d10d5}

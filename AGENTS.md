@@ -59,11 +59,16 @@ run here, released versions in swarm-routing/benchmarks (its ADR-0002).
 `.github/workflows/benchmark-cell.yml` is a thin caller of
 swarm-routing/.github's `reusable-benchmark-cell.yml` in build mode: each cell
 checks out its `source_sha`, builds `hopnet` with swarm-core at
-the commit `swarm-core.lock` names, routing-bench at a pinned ns3-tools commit and AntHocNet's
+the commit `swarm-core.lock` names, routing-bench at a pinned sim-tools commit and AntHocNet's
 ns-3 module (the anchor's comparator, golden rule 12: AntHocNet's v2.7.0
 release commit `3a01ac8`; `pilot-1` to `pilot-3` ran on `main`'s `c3230ded`; `stage` copies its
 `core/` into the module, as its `make install-ns3` does) on the ns3-dev image
-given by digest, and runs `routing-compare`. Campaign plans live in
+given by digest, and runs `routing-compare`. Since the maintainer's decision
+of 2026-12-08 (https://github.com/swarm-routing/.github/issues/1197#issuecomment-7517798833),
+every campaign runs on the org's shared pins: ns3-dev 3.49-optimized by digest
+(`sha256:adf4c856…`, `smoke.yaml`'s `image`) and routing-bench at sim-tools
+`5c2e6b9` (with the NS3-001 AODV guard); the pilots' 3.48 cells stay the
+record (`docs/anchor-verdict.md`). Campaign plans live in
 `tools/bench/campaigns/` and run through `ns3-campaign` (swarm-routing/ns3-tools
 `python/ns3_tool/change_plan.py`; its docstring is the plan format).
 `smoke.yaml` is the change-test smoke: HOPNET at a PR's head against its base,
