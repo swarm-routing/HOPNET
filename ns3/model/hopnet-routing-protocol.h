@@ -24,7 +24,9 @@
 //    Unicast (DataHeader on, as the call left it, to the next hop), Queue (held
 //    here, Config::repairBufferCapacity packets, each at most
 //    Config::repairBufferTimeout, offered to resume() when an InterRT route to
-//    its destination is stored), Drop (through the stack's error callback);
+//    its destination is stored, or, with Config::resumeOnZoneRoute (#304),
+//    when an internal ant brings it into the IntraRT: Outcome::routeReady),
+//    Drop (through the stack's error callback);
 //    DiscardPending drops what is held for a destination;
 //  - a local repair's wait: InterZone::onRepairTimeout after repairWait;
 //  - a bordercast's query-processing delay (#5 (t)): InterZone::onQueryDelay
@@ -169,6 +171,7 @@ private:
     bool m_queryOverhearing;
     double m_queryProcessingDelay;
     bool m_noPheromoneIsLinkFailure;
+    bool m_resumeOnZoneRoute;
     TracedCallback<uint8_t, bool> m_antTx;
     TracedCallback<uint8_t> m_antOverheard;
 };

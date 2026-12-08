@@ -170,6 +170,13 @@ TypeId RoutingProtocol::GetTypeId() {
                           BooleanValue(kDefaults.noPheromoneIsLinkFailure),
                           MakeBooleanAccessor(&RoutingProtocol::m_noPheromoneIsLinkFailure),
                           MakeBooleanChecker())
+            .AddAttribute("ResumeOnZoneRoute",
+                          "Held data is re-offered when an internal ant brings its destination "
+                          "into the IntraRT (#304; fidelity \"Held data when the destination "
+                          "enters the zone\"); false = only on an InterRT route.",
+                          BooleanValue(kDefaults.resumeOnZoneRoute),
+                          MakeBooleanAccessor(&RoutingProtocol::m_resumeOnZoneRoute),
+                          MakeBooleanChecker())
             .AddTraceSource("AntTx", "An ant this node sent (core::AntType byte, broadcast).",
                             MakeTraceSourceAccessor(&RoutingProtocol::m_antTx),
                             "ns3::hopnet::RoutingProtocol::AntTxCallback")
@@ -201,7 +208,8 @@ RoutingProtocol::RoutingProtocol()
       m_repairBufferTimeout(kDefaults.repairBufferTimeout),
       m_queryDetection(kDefaults.queryDetection), m_queryOverhearing(kDefaults.queryOverhearing),
       m_queryProcessingDelay(kDefaults.queryProcessingDelay),
-      m_noPheromoneIsLinkFailure(kDefaults.noPheromoneIsLinkFailure) {}
+      m_noPheromoneIsLinkFailure(kDefaults.noPheromoneIsLinkFailure),
+      m_resumeOnZoneRoute(kDefaults.resumeOnZoneRoute) {}
 
 core::Config RoutingProtocol::CoreConfig() const {
     // The checkers hold the inclusive bounds; what a checker cannot say (a
@@ -236,6 +244,7 @@ core::Config RoutingProtocol::CoreConfig() const {
     c.queryOverhearing = m_queryOverhearing;
     c.queryProcessingDelay = m_queryProcessingDelay;
     c.noPheromoneIsLinkFailure = m_noPheromoneIsLinkFailure;
+    c.resumeOnZoneRoute = m_resumeOnZoneRoute;
     return c;
 }
 

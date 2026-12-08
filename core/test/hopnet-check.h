@@ -117,6 +117,7 @@ void TestInterRtHitAtPeripheral(Checker& c);
 void TestTravelledBound(Checker& c);
 void TestInterZoneMalformed(Checker& c);
 void TestDataWire(Checker& c);
+void TestResumeOnZoneRoute(Checker& c);
 void TestInterZoneDeterminism(Checker& c);
 void TestRepairSuccess(Checker& c);
 void TestRepairFailure(Checker& c);
@@ -163,6 +164,7 @@ inline const std::vector<NamedTest>& AllTests() {
         {"interrt-table", TestInterRtTable},
         {"interrt-expiry", TestInterRtExpiry},
         {"discovery-retry", TestDiscoveryRetry},
+        {"resume-on-zone-route", TestResumeOnZoneRoute},
         {"zone-node-moves-away", TestZoneNodeMovesAway},
         {"zone-node-stays", TestZoneNodeStays},
         {"data-send-failure", TestDataSendFailure},

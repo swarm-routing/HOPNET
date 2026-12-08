@@ -240,13 +240,27 @@ Outcome InterZone::onReceive(const Ant& ant, NodeAddress from) {
         return observedAnt(onExternalForward(ant, from), ant);
     case AntType::Backward:
         if (ant.target != kInvalidAddress) return observedAnt(onExternalBackward(ant, from), ant);
-        return one(intra_.onReceive(ant, from));
+        return onIntraZoneAnt(ant, from);
     case AntType::Notification:
     case AntType::Error:
         return observedAnt(onRepairAnt(ant, from), ant);
     default:
-        return one(intra_.onReceive(ant, from));
+        return onIntraZoneAnt(ant, from);
     }
+}
+
+Outcome InterZone::onIntraZoneAnt(const Ant& ant, NodeAddress from) {
+    // An internal ant deposits on column ant.source only (eqs. 4.1, 4.3).
+    const bool known = intra_.table().minHops(ant.source).has_value();
+    Outcome out = one(intra_.onReceive(ant, from));
+    // #304: the column's first cell makes its node reachable inside the zone;
+    // what the source holds for it is offered to resume(). A repair running
+    // here for it resumes on its own backward ant (#5 (i)).
+    if (config_.resumeOnZoneRoute && !known && intra_.table().minHops(ant.source) &&
+        !repairing(ant.source)) {
+        out.routeReady = ant.source;
+    }
+    return out;
 }
 
 Outcome InterZone::onExternalForward(const Ant& ant, NodeAddress from) {

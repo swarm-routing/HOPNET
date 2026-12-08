@@ -137,6 +137,15 @@ struct Config {
     /// [W07] p. 34 (fidelity "A data packet is dropped..."), for an A/B.
     bool noPheromoneIsLinkFailure = true;
 
+    /// Packets held for a destination with no route (Queue) are offered to
+    /// resume() when an internal ant gives the destination's IntraRT column
+    /// its first cell, as when an InterRT route is stored (#304); unless a
+    /// local repair for it runs here, which resumes on its own backward ant.
+    /// Fidelity "Held data when the destination enters the zone": repo choice,
+    /// [W07] is silent. false (the default) = re-offered only on an InterRT
+    /// route; the rest wait out repairBufferTimeout.
+    bool resumeOnZoneRoute = false;
+
     /// Hops an external ant or a data packet may travel in all, bordercasters
     /// and transit relays alike: the Path cap's 100, which is what AntHocNet's
     /// maxPathLength bounds (every hop). Fidelity "Hops an external ant or a
