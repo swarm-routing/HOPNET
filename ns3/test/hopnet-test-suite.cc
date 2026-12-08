@@ -778,7 +778,9 @@ struct Checkpoint {
 struct FieldRun {
     std::vector<std::string>
         trace;  ///< ant sends and receptions, data decisions, drops, deliveries
-    uint64_t txDigest = 0xcbf29ce484222325ull;  ///< every IP packet sent, as ChainRun's
+    /// Every packet the nodes' IPv4 `Tx` trace saw (loopback included), as
+    /// ChainRun's: the IP layer's output, not MAC transmission attempts.
+    uint64_t txDigest = 0xcbf29ce484222325ull;
     uint32_t sent = 0;
     uint32_t received = 0;
     uint32_t receivedAfterBreak = 0;         ///< sent at or after the last Move
@@ -796,6 +798,13 @@ struct FieldRun {
     /// destination received.
     std::map<uint32_t, uint64_t> resent;
     uint32_t resentDelivered = 0;
+    /// The uid of every flow packet, in the order sent, and each one dropped
+    /// through the error callback (time, uid).
+    std::vector<uint64_t> sentUids;
+    std::vector<std::pair<int64_t, uint64_t>> dropped;
+    /// The DataHeader route of every flow packet the source sent to a
+    /// neighbour (time, route).
+    std::vector<std::pair<int64_t, std::vector<swarm::core::NodeAddress>>> srcRoutesSent;
     std::map<uint32_t, uint32_t> maxWaiting;  ///< Waiting(), sampled every 10 ms
     std::map<uint32_t, uint32_t> waiting;     ///< Waiting() at the end
     std::map<uint32_t, uint32_t> interRt;     ///< InterRtRecords() at the end
@@ -827,6 +836,11 @@ public:
         m_start = start;
         m_interval = interval;
         m_packets = packets;
+        return *this;
+    }
+    /// One more flow packet at `t`, besides Flow's.
+    Field& SendAt(double t) {
+        m_extra.push_back(t);
         return *this;
     }
     /// At `t`, node `node` moves to `to`: its links to nodes now out of range break.
@@ -911,6 +925,8 @@ public:
         m_srcSocket = Socket::CreateSocket(nodes.Get(m_src), UdpSocketFactory::GetTypeId());
         for (uint32_t k = 0; k < m_packets; ++k)
             Simulator::Schedule(Seconds(m_start + m_interval * k), &Field::Send, this);
+        for (double t : m_extra)
+            Simulator::Schedule(Seconds(t), &Field::Send, this);
         for (const auto& m : m_moves) {
             Ptr<MobilityModel> mm = nodes.Get(m.node)->GetObject<MobilityModel>();
             Simulator::Schedule(Seconds(m.t), [mm, to = m.to] { mm->SetPosition(to); });
@@ -989,21 +1005,30 @@ private:
         Ipv4Header ip;
         p->PeekHeader(ip);
         if (ip.GetDestination() != m_dst || interface == 0) return;
+        if (Index(node) == m_src) {
+            Ptr<Packet> q = p->Copy();
+            q->RemoveHeader(ip);
+            if (const auto lead = ns3::hopnet::ReadDataHeader(q, ip.GetProtocol(), kCap))
+                m_run.srcRoutesSent.emplace_back(Now(), lead->header.route);
+        }
         if (++m_uids[{Index(node), p->GetUid()}] == 2) {
             ++m_run.resent[Index(node)];
             m_resentUids.insert(p->GetUid());
             Log(node, "resent data");
         }
     }
-    void IpDrop(std::string node, const Ipv4Header&, Ptr<const Packet>,
+    void IpDrop(std::string node, const Ipv4Header&, Ptr<const Packet> p,
                 Ipv4L3Protocol::DropReason reason, Ptr<Ipv4>, uint32_t) {
         if (reason != Ipv4L3Protocol::DROP_ROUTE_ERROR) return;
         ++m_run.routeErrorDrops[Index(node)];
+        m_run.dropped.emplace_back(Now(), p->GetUid());
         Log(node, "drop data");
     }
     void Send() {
         ++m_run.sent;
-        m_srcSocket->SendTo(Create<Packet>(64), 0, InetSocketAddress(m_dst, kDataPort));
+        Ptr<Packet> p = Create<Packet>(64);
+        m_run.sentUids.push_back(p->GetUid());
+        m_srcSocket->SendTo(p, 0, InetSocketAddress(m_dst, kDataPort));
     }
     void Receive(Ptr<Socket> s) {
         while (Ptr<Packet> p = s->Recv()) {
@@ -1021,6 +1046,7 @@ private:
     double m_start = 0;
     double m_interval = 1;
     uint32_t m_packets = 0;
+    std::vector<double> m_extra;
     std::vector<Moved> m_moves;
     std::vector<std::pair<double, uint32_t>> m_checkpoints;
 
@@ -1033,15 +1059,15 @@ private:
     std::set<uint64_t> m_resentUids;
 };
 
-/// Runs `field` twice with `seed`: the same trace and the same bytes on the
-/// air both times (org rule 5); returns the first run.
+/// Runs `field` twice with `seed`: the same trace and the same IPv4 `Tx`
+/// bytes both times (org rule 5); returns the first run.
 #define HOPNET_RUN_TWICE(field, seed, stop, out)                                                   \
     do {                                                                                           \
         out = (field).Run(seed, stop);                                                             \
         const FieldRun again_ = (field).Run(seed, stop);                                           \
         NS_TEST_ASSERT_MSG_GT(out.trace.size(), 0u, "something happened");                         \
         NS_TEST_EXPECT_MSG_EQ((out.trace == again_.trace), true, "same seed twice: same trace");   \
-        NS_TEST_EXPECT_MSG_EQ(out.txDigest, again_.txDigest, "same seed twice: same bytes");       \
+        NS_TEST_EXPECT_MSG_EQ(out.txDigest, again_.txDigest, "same seed twice: same IP output");   \
     } while (false)
 
 /// #5 (e), fidelity "How a broken link is detected": a data packet the MAC
@@ -1128,6 +1154,25 @@ private:
             if (t == notified) ++(add ? added : removed);
         NS_TEST_EXPECT_MSG_EQ(removed, 1u, "node 0 removes its record on the notification");
         NS_TEST_EXPECT_MSG_EQ(added, 1u, "and stores the spliced route");
+        // The route node 0 puts on its next packet: the spliced one, <0, 1, ...,
+        // 4> without node 2, read before node 1 could rewrite it.
+        auto at = [](uint32_t i) { return Ipv4Address("10.1.0.1").Get() + i; };
+        const std::vector<swarm::core::NodeAddress>* before = nullptr;
+        const std::vector<swarm::core::NodeAddress>* after = nullptr;
+        for (const auto& [t, route] : r.srcRoutesSent) {
+            if (t < Seconds(6.0).GetNanoSeconds()) before = &route;  // before the break
+            if (t > notified && !after) after = &route;
+        }
+        NS_TEST_ASSERT_MSG_EQ((before && after), true, "node 0 sends before and after");
+        auto has = [&](const std::vector<swarm::core::NodeAddress>& v, uint32_t i) {
+            return std::find(v.begin(), v.end(), at(i)) != v.end();
+        };
+        NS_TEST_EXPECT_MSG_EQ(has(*before, 2), true, "before: the route goes through node 2");
+        NS_TEST_ASSERT_MSG_GT(after->size(), 2u, "after: a loose source route");
+        NS_TEST_EXPECT_MSG_EQ(after->front(), at(0), "after: from node 0");
+        NS_TEST_EXPECT_MSG_EQ(after->back(), at(4), "after: to node 4");
+        NS_TEST_EXPECT_MSG_EQ(has(*after, 1), true, "after: through node 1, where it was spliced");
+        NS_TEST_EXPECT_MSG_EQ(has(*after, 2), false, "after: not through node 2");
         NS_TEST_EXPECT_MSG_EQ(r.interRt[0], 1u, "node 0 keeps one record");
         NS_TEST_EXPECT_MSG_EQ(Count(r.antTx, 1, kError), 0u, "no error ant");
         NS_TEST_EXPECT_MSG_EQ(r.waiting[1], 0u, "nothing left waiting at node 1");
@@ -1181,11 +1226,12 @@ private:
 };
 
 /// Org rule 7, fidelity "Local-repair buffer": a source with no route to an
-/// address no node has holds at most RepairBufferCapacity packets (the oldest
-/// dropped through the error callback), and none once RepairBufferTimeout is
-/// over. The adapter purges an expired packet at the next Hold, Resume or
-/// internal-ant tick (#305), so "over" is checked one InternalAntPeriod
-/// later.
+/// address no node has holds at most RepairBufferCapacity packets, the oldest
+/// dropped through the error callback, none before RepairBufferTimeout, and
+/// none once it is over. The adapter purges an expired packet at the next
+/// Hold, Resume or internal-ant tick (#305), so "over" is checked one
+/// InternalAntPeriod later. A probe packet's Hold, while the held ones are
+/// past half the timeout, is the purge opportunity that must expire nothing.
 class HeldQueueBoundsTestCase : public TestCase {
 public:
     HeldQueueBoundsTestCase()
@@ -1196,22 +1242,37 @@ private:
         constexpr uint32_t kCapacity = 4;
         constexpr double kTimeout = 1.0;
         constexpr double kLast = 3.0 + 0.01 * 9;  // the tenth packet
-        const double over = kLast + kTimeout + ::hopnet::core::Config{}.internalAntPeriod;
+        constexpr double kProbe = kLast + 0.8;    // the held ones 0.80-0.83 s old
+        const double over = kProbe + kTimeout + ::hopnet::core::Config{}.internalAntPeriod;
         Field f({{0, 0, 0}, {200, 0, 0}, {400, 0, 0}});
         f.With("RepairBufferCapacity", UintegerValue(kCapacity))
             .With("RepairBufferTimeout", DoubleValue(kTimeout))
             .Flow(0, -1, 3.0, 0.01, 10)
+            .SendAt(kProbe)
             .Sample(3.5, 0)
+            .Sample(kProbe + 0.01, 0)
             .Sample(over, 0);
         FieldRun r;
         HOPNET_RUN_TWICE(f, 1, over + 1.0, r);
-        NS_TEST_ASSERT_MSG_EQ(r.sent, 10u, "packets sent");
+        NS_TEST_ASSERT_MSG_EQ(r.sent, 11u, "packets sent");
+        NS_TEST_ASSERT_MSG_EQ(r.sentUids.size(), 11u, "their uids");
         NS_TEST_EXPECT_MSG_GT(Count(r.decisions, 0, kQueue), 0u, "node 0 queues them");
         NS_TEST_EXPECT_MSG_EQ(r.maxWaiting[0], kCapacity, "never more than the capacity");
         NS_TEST_EXPECT_MSG_EQ((r.samples[{3.5, 0}].waiting), kCapacity, "full");
-        NS_TEST_EXPECT_MSG_EQ((r.samples[{3.5, 0}].drops), 10u - kCapacity, "the oldest dropped");
+        NS_TEST_EXPECT_MSG_EQ((r.samples[{3.5, 0}].drops), 10u - kCapacity, "six dropped");
+        // Which: the six oldest, in the order sent, not the newest refused.
+        NS_TEST_ASSERT_MSG_EQ(r.dropped.size(), 11u, "every packet dropped in the end");
+        for (uint32_t k = 0; k < 10u - kCapacity; ++k)
+            NS_TEST_EXPECT_MSG_EQ(r.dropped[k].second, r.sentUids[k], "the oldest go first");
+        // The probe evicts the oldest held packet, and nothing expires early.
+        NS_TEST_EXPECT_MSG_EQ((r.samples[{kProbe + 0.01, 0}].waiting), kCapacity,
+                              "full after the probe: nothing expired before the timeout");
+        NS_TEST_EXPECT_MSG_EQ((r.samples[{kProbe + 0.01, 0}].drops), 11u - kCapacity,
+                              "only the oldest evicted");
+        NS_TEST_EXPECT_MSG_EQ(r.dropped[10u - kCapacity].second, r.sentUids[10u - kCapacity],
+                              "the seventh packet is the one evicted");
         NS_TEST_EXPECT_MSG_EQ((r.samples[{over, 0}].waiting), 0u, "none after the timeout");
-        NS_TEST_EXPECT_MSG_EQ((r.samples[{over, 0}].drops), 10u, "every packet dropped");
+        NS_TEST_EXPECT_MSG_EQ((r.samples[{over, 0}].drops), 11u, "every packet dropped");
         NS_TEST_EXPECT_MSG_EQ(r.received, 0u, "nothing delivered");
     }
 };
