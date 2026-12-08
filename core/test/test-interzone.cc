@@ -866,6 +866,47 @@ void TestDataWire(Checker& c) {
     c.check(decoded > 0, "the fuzz reaches the decoded path");
 }
 
+void TestResumeOnZoneRoute(Checker& c) {
+    // #304, Config::resumeOnZoneRoute: node 0 sends to node 2 before any
+    // internal ant, with no cell for 2 and no peripheral node: the packet is
+    // held (Queue). One period later the internal ants bring 2 into 0's zone.
+    for (bool on : {false, true}) {
+        Config cfg;
+        cfg.resumeOnZoneRoute = on;
+        Net net(cfg);
+        net.link(0, 1);
+        net.link(1, 2);
+        net.send(0, 2);
+        c.check(net.queued[0].size() == 1, "held: no cell for 2 yet");
+        net.period();
+        c.check(net.intra(0).table().minHops(2).has_value(),
+                "the internal ants bring 2 into the zone");
+        if (!on) {
+            c.check(net.queued[0].size() == 1 && net.delivered.empty(),
+                    "off: the packet stays held (re-offered on an InterRT route only)");
+            continue;
+        }
+        c.check(net.queued[0].empty(), "on: the held packet is re-offered");
+        c.check(net.delivered.size() == 1 && net.delivered[0].first == 2, "on: and reaches 2");
+    }
+    // Only a column's first cell signals; later ants to a known column do not.
+    Config cfg;
+    cfg.resumeOnZoneRoute = true;
+    Net net(cfg);
+    net.link(0, 1);
+    Ant a{.type = AntType::InternalForward,
+          .source = 1,
+          .seq = 1,
+          .hops = 2,
+          .time = 0.01,
+          .path = VisitedPath(100)};
+    a.path.push(1, 0.01);
+    c.check(net.inter(0).onReceive(a, 1).routeReady == 1, "a first cell: routeReady");
+    a.seq = 2;
+    c.check(net.inter(0).onReceive(a, 1).routeReady == kInvalidAddress,
+            "a column already known: none");
+}
+
 void TestInterZoneDeterminism(Checker& c) {
     auto run = [](std::uint64_t seed) {
         Net net = fig41(seed);
