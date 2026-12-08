@@ -315,8 +315,14 @@ void RoutingProtocol::Process(const core::Outcome& o, Data* data, core::DataHead
     for (const auto& d : o.decisions) {
         switch (d.action) {
         case RouteAction::Broadcast:
-            if (o.broadcastWait > 0.0) {  // the flood jitter (#306)
+            // The flood jitter (#306): at most historyCapacity broadcasts
+            // wait; past that one goes at once (org rule 7), as a bordercast
+            // past the query-processing delay's bound does.
+            if (o.broadcastWait > 0.0 && m_intra &&
+                m_jitteredBroadcasts < m_intra->config().historyCapacity) {
+                ++m_jitteredBroadcasts;
                 Timers().schedule(o.broadcastWait, [this, d] {
+                    --m_jitteredBroadcasts;
                     if (m_intra) SendAnt(d);
                 });
             } else {
