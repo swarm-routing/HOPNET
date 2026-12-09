@@ -9,6 +9,7 @@ Licensed per directory, as AntHocNet
 |------|---------|
 | `core/` | `MIT OR GPL-2.0-only` |
 | `core/test/consumer-package/` (the `find_package(hopnet-core)` consumer) | `MIT OR GPL-2.0-only` |
+| `results/` (committed benchmark cells, data) | `GPL-2.0-only` |
 | everything else (ns-3 modules, docs, data) | `GPL-2.0-only` |
 
 <!-- org-sync:begin licence-texts -->
