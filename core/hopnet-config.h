@@ -129,6 +129,18 @@ struct Config {
     /// delay": 0.1 s, repo choice. 0 = bordercast at once.
     Time queryProcessingDelay = 0.1;
 
+    /// Forwarding jitter on the zone-limited flood (#306; RFC 5148 §5.3): a
+    /// node that re-broadcasts an internal forward ant waits U[0, floodJitter)
+    /// seconds first, drawn from the IRng. Without it, two neighbours that
+    /// receive one copy together re-broadcast it together, and the copies
+    /// collide at every node both reach (a bordercaster then misses a
+    /// peripheral node it reaches through two neighbours). The source's own
+    /// ant leaves at its timer as before. The adapter lets at most
+    /// historyCapacity re-broadcasts wait; past that one goes at once (org
+    /// rule 7). Fidelity "Flood jitter": repo choice, [W07] gives none. 0 = at
+    /// once (off, the default; no draw is made).
+    Time floodJitter = 0.0;
+
     /// Inter-zone data (a packet with a route) that finds no neighbour with
     /// pheromone toward its next Path node is handled as a data transmission
     /// that failed with no other neighbour (#5 (e)): at the source its record

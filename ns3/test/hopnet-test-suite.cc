@@ -495,6 +495,7 @@ private:
             {"RepairTimeout", c.repairTimeout},
             {"RepairBufferTimeout", c.repairBufferTimeout},
             {"QueryProcessingDelay", c.queryProcessingDelay},
+            {"FloodJitter", c.floodJitter},
         };
         for (const auto& [name, want] : reals) {
             // Exact: the default must be the core's double to the bit.
@@ -1327,6 +1328,49 @@ private:
     }
 };
 
+/// #306, fidelity "Flood jitter": a chain with a diamond, 0-1-2-{3, 4}-5-6,
+/// radius 2. Node 0's only peripheral node is 2, and 2 reaches its peripheral
+/// node 5 through 3 and through 4. Nodes 3 and 4 hear each internal ant of
+/// node 2 (and of node 5) at one instant; re-broadcast at once, the two copies
+/// collide at node 5 (at node 2), every period, so node 5 never enters node
+/// 2's zone and the discovery dies at node 2 (FloodJitter 0, the default,
+/// asserted as it is). With FloodJitter the copies part, and the discovery
+/// from 0 reaches 6.
+class DiamondDiscoveryTestCase : public TestCase {
+public:
+    DiamondDiscoveryTestCase()
+        : TestCase("discovery: a bordercaster reaching its peripheral node two ways (#306)") {}
+
+private:
+    void DoRun() override {
+        for (const double jitter : {0.0, 0.01}) {
+            Field f({{0, 0, 0},
+                     {200, 0, 0},
+                     {400, 0, 0},
+                     {600, 100, 0},
+                     {600, -100, 0},
+                     {800, 0, 0},
+                     {1000, 0, 0}});
+            f.With("FloodJitter", DoubleValue(jitter)).Flow(0, 6, 3.0, 0.1, 70);
+            FieldRun r;
+            HOPNET_RUN_TWICE(f, 1, 11.0, r);
+            NS_TEST_ASSERT_MSG_EQ(r.sent, 70u, "packets sent");
+            NS_TEST_EXPECT_MSG_GT(Count(r.antRx, 2, kExternal), 0u,
+                                  "node 2 receives the discovery");
+            if (jitter == 0.0) {
+                NS_TEST_EXPECT_MSG_EQ(Count(r.antTx, 2, kExternal), 0u,
+                                      "no jitter: node 2 has no peripheral node to send to");
+                NS_TEST_EXPECT_MSG_EQ(r.received, 0u, "no jitter: nothing delivered");
+                continue;
+            }
+            NS_TEST_EXPECT_MSG_GT(Count(r.antTx, 2, kExternal), 0u, "node 2 bordercasts it");
+            NS_TEST_EXPECT_MSG_GT(Count(r.antRx, 6, kExternal), 0u, "the discovery reaches node 6");
+            NS_TEST_EXPECT_MSG_GT(Count(r.antRx, 0, kBackward), 0u, "node 6 answers node 0");
+            NS_TEST_EXPECT_MSG_GT(r.received, 0u, "packets reach node 6");
+        }
+    }
+};
+
 class HopnetTestSuite : public TestSuite {
 public:
     HopnetTestSuite() : TestSuite("hopnet", Type::UNIT) {
@@ -1348,6 +1392,7 @@ public:
         AddTestCase(new RepairFailsTestCase, TestCase::Duration::QUICK);
         AddTestCase(new HeldQueueBoundsTestCase, TestCase::Duration::QUICK);
         AddTestCase(new ResumeOnZoneRouteTestCase, TestCase::Duration::QUICK);
+        AddTestCase(new DiamondDiscoveryTestCase, TestCase::Duration::QUICK);
     }
 };
 
