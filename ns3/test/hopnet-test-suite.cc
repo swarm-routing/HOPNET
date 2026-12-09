@@ -854,6 +854,11 @@ public:
     Field& Break(double t, uint32_t node) {
         return Move(t, node, Vector(10000.0 + 1000.0 * node, 10000.0, 0.0));
     }
+    /// Node `node` shuts down at `down` and starts again at `up` (the base's lifecycle, #43).
+    Field& Restart(double down, double up, uint32_t node) {
+        m_restarts.push_back({down, up, node});
+        return *this;
+    }
     /// Records node `node` at `t` (FieldRun::samples).
     Field& Sample(double t, uint32_t node) {
         m_checkpoints.emplace_back(t, node);
@@ -933,6 +938,10 @@ public:
             Ptr<MobilityModel> mm = nodes.Get(m.node)->GetObject<MobilityModel>();
             Simulator::Schedule(Seconds(m.t), [mm, to = m.to] { mm->SetPosition(to); });
         }
+        for (const auto& r : m_restarts) {
+            Simulator::Schedule(Seconds(r.down), [this, i = r.node] { Proto(i)->Shutdown(); });
+            Simulator::Schedule(Seconds(r.up), [this, i = r.node] { Proto(i)->Start(); });
+        }
         for (const auto& [t, node] : m_checkpoints) {
             Simulator::Schedule(Seconds(t), [this, t, node] {
                 m_run.samples[{t, node}] = {Proto(node)->Waiting(), Proto(node)->InterRtRecords(),
@@ -962,6 +971,11 @@ private:
         double t;
         uint32_t node;
         Vector to;
+    };
+    struct Restarted {
+        double down;
+        double up;
+        uint32_t node;
     };
 
     static uint32_t Index(const std::string& context) {
@@ -1050,6 +1064,7 @@ private:
     uint32_t m_packets = 0;
     std::vector<double> m_extra;
     std::vector<Moved> m_moves;
+    std::vector<Restarted> m_restarts;
     std::vector<std::pair<double, uint32_t>> m_checkpoints;
 
     FieldRun m_run;
@@ -1307,6 +1322,35 @@ private:
     }
 };
 
+/// #305, PurgeHeldOnExpiry across a restart: node 0 holds a packet from 3.0 s
+/// (its expiry timer set for 4.0 s), shuts down at 3.2 s (the base cancels
+/// every timer) and starts at 3.3 s, then holds another at 3.5 s. Each still
+/// goes at its own expiry.
+class HeldPurgeRestartTestCase : public TestCase {
+public:
+    HeldPurgeRestartTestCase()
+        : TestCase("failure: PurgeHeldOnExpiry keeps its timer across a restart (#305)") {}
+
+private:
+    void DoRun() override {
+        Field f({{0, 0, 0}, {200, 0, 0}, {400, 0, 0}});
+        f.With("RepairBufferTimeout", DoubleValue(1.0))
+            .With("PurgeHeldOnExpiry", BooleanValue(true))
+            .Flow(0, -1, 3.0, 0.5, 2)
+            .Restart(3.2, 3.3, 0)
+            .Sample(3.6, 0)
+            .Sample(4.01, 0)
+            .Sample(4.51, 0);
+        FieldRun r;
+        HOPNET_RUN_TWICE(f, 1, 5.0, r);
+        NS_TEST_ASSERT_MSG_EQ(r.sent, 2u, "packets sent");
+        NS_TEST_EXPECT_MSG_EQ((r.samples[{3.6, 0}].waiting), 2u, "both held");
+        NS_TEST_EXPECT_MSG_EQ((r.samples[{4.01, 0}].waiting), 1u,
+                              "the first goes at its expiry, after the restart");
+        NS_TEST_EXPECT_MSG_EQ((r.samples[{4.51, 0}].waiting), 0u, "the second at its own");
+    }
+};
+
 /// #304: the chain 0-1-2-3, ZoneRadius 3, a flow 0 -> 3 (three hops, inside
 /// the zone) from 10 ms, before any internal ant. Node 0 holds the packets
 /// sent before an internal ant brings node 3 into its IntraRT (no peripheral
@@ -1376,6 +1420,7 @@ public:
         AddTestCase(new RepairSucceedsTestCase, TestCase::Duration::QUICK);
         AddTestCase(new RepairFailsTestCase, TestCase::Duration::QUICK);
         AddTestCase(new HeldQueueBoundsTestCase, TestCase::Duration::QUICK);
+        AddTestCase(new HeldPurgeRestartTestCase, TestCase::Duration::QUICK);
         AddTestCase(new ResumeOnZoneRouteTestCase, TestCase::Duration::QUICK);
     }
 };

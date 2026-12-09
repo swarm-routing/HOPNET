@@ -104,6 +104,11 @@ public:
 protected:
     void DoInitialize() override;
     void DoDispose() override;
+    /// The base cancels every timer on the way down (#305: the purge timer
+    /// with it), so the purge is re-armed when the node starts again.
+    void DoNodeShutdown() override;
+    void DoNodeCrash() override;
+    void DoNodeStart() override;
 
     uint16_t ControlPort() const override { return kHopnetPort; }
     Ipv4Address SelectNextHop(Ipv4Address dst, Ipv4Address src, Ipv4Address prev,

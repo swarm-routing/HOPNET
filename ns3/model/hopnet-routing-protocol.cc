@@ -294,6 +294,20 @@ void RoutingProtocol::DoDispose() {
     m_intra.reset();
 }
 
+void RoutingProtocol::DoNodeShutdown() {
+    m_purgeArmed = false;
+}
+
+void RoutingProtocol::DoNodeCrash() {
+    m_purgeArmed = false;
+}
+
+void RoutingProtocol::DoNodeStart() {
+    if (!m_purgeHeldOnExpiry) return;  // the default path as before
+    PurgeWaiting();                    // what expired while down, so the timer is ahead
+    ArmPurge();
+}
+
 uint32_t RoutingProtocol::IntraRtCells() const {
     return m_intra ? static_cast<uint32_t>(m_intra->table().size()) : 0;
 }
@@ -413,9 +427,10 @@ void RoutingProtocol::Hold(const Data& data, const core::DataHeader& header) {
 void RoutingProtocol::ArmPurge() {
     // m_waiting is oldest first (Hold appends; Resume and Discard keep the
     // order), so the front expires first. A packet is past its timeout once
-    // Now() - since exceeds it (PurgeWaiting), hence the nanosecond after.
+    // Now() - since exceeds it (PurgeWaiting), hence one time step after (a
+    // nanosecond at ns-3's default resolution; never zero at a coarser one).
     if (!m_purgeHeldOnExpiry || m_purgeArmed || m_waiting.empty()) return;
-    const Time due = m_waiting.front().since + Seconds(m_repairBufferTimeout) + NanoSeconds(1);
+    const Time due = m_waiting.front().since + Seconds(m_repairBufferTimeout) + TimeStep(1);
     m_purgeArmed = true;
     Timers().schedule((due - Simulator::Now()).GetSeconds(), [this] {
         m_purgeArmed = false;
