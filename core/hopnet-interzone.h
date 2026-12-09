@@ -76,6 +76,9 @@ struct Outcome {
     NodeAddress querySource = kInvalidAddress;
     std::uint32_t querySeq = 0;
     Time queryWait = 0.0;
+    /// The Broadcast decisions above go out this many seconds later: a
+    /// re-broadcast internal forward ant's flood jitter (Config::floodJitter).
+    Time broadcastWait = 0.0;
 };
 
 /// A source's route prefix <S ... M> joined to a repaired route <M ... D>,

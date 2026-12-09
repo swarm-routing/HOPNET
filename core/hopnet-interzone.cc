@@ -244,8 +244,15 @@ Outcome InterZone::onReceive(const Ant& ant, NodeAddress from) {
     case AntType::Notification:
     case AntType::Error:
         return observedAnt(onRepairAnt(ant, from), ant);
-    default:
-        return onIntraZoneAnt(ant, from);
+    default: {
+        Outcome out = onIntraZoneAnt(ant, from);
+        // #306: a re-broadcast of the zone-limited flood waits U[0, J).
+        if (config_.floodJitter > 0.0 && out.decisions.front().action == RouteAction::Broadcast) {
+            const double draw = intra_.rng().uniform();  // a named local (org rule 5)
+            out.broadcastWait = draw * config_.floodJitter;
+        }
+        return out;
+    }
     }
 }
 

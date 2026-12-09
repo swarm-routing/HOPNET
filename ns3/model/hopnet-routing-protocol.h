@@ -17,7 +17,8 @@
 //    broadcast. Each node's first tick is drawn from Rng() in [0, period)
 //    (fidelity, "First internal ant"), so the nodes do not all broadcast at
 //    once;
-//  - every ant received: InterZone::onReceive, its decisions in order;
+//  - every ant received: InterZone::onReceive, its decisions in order; a
+//    Broadcast after Outcome::broadcastWait (Config::floodJitter, #306);
 //  - data: RouteInput handles every unicast data packet (RouteOutput sends a
 //    node's own through the loopback first, so its transport header is on it).
 //    InterZone::routeData decides: Deliver (DataHeader off, to the transport),
@@ -55,6 +56,7 @@
 #include "ns3/swarm-routing-base.h"
 #include "ns3/traced-callback.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <memory>
@@ -162,6 +164,9 @@ private:
     std::unique_ptr<core::InterZone> m_inter;
     std::deque<Held> m_waiting;
     bool m_purgeArmed = false;
+    /// Flood re-broadcasts waiting out their jitter (#306), at most
+    /// Config::historyCapacity.
+    std::size_t m_jitteredBroadcasts = 0;
     // The attributes, one per core::Config field a study varies; each starts
     // at core::Config{}'s value (the constructor) and DoInitialize() hands
     // them to the core. Times in seconds, as in the core.
@@ -185,6 +190,7 @@ private:
     bool m_noPheromoneIsLinkFailure;
     bool m_resumeOnZoneRoute;
     bool m_purgeHeldOnExpiry;
+    double m_floodJitter;
     TracedCallback<uint8_t, bool> m_antTx;
     TracedCallback<uint8_t> m_antOverheard;
 };
