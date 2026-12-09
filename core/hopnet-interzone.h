@@ -63,8 +63,9 @@ namespace hopnet::core {
 struct Outcome {
     /// Carried out in order.
     std::vector<Decision> decisions;
-    /// An InterRT route to this node was just stored: offer the packets queued
-    /// for it to resume().
+    /// An InterRT route to this node was just stored, or (with
+    /// Config::resumeOnZoneRoute, #304) an internal ant gave its IntraRT
+    /// column a first cell: offer the packets queued for it to resume().
     NodeAddress routeReady = kInvalidAddress;
     /// A local repair toward this destination started: call
     /// onRepairTimeout(repairFor) after repairWait seconds.
@@ -75,6 +76,9 @@ struct Outcome {
     NodeAddress querySource = kInvalidAddress;
     std::uint32_t querySeq = 0;
     Time queryWait = 0.0;
+    /// The Broadcast decisions above go out this many seconds later: a
+    /// re-broadcast internal forward ant's flood jitter (Config::floodJitter).
+    Time broadcastWait = 0.0;
 };
 
 /// A source's route prefix <S ... M> joined to a repaired route <M ... D>,
@@ -183,6 +187,7 @@ private:
     /// As observed() for the ant just received.
     Outcome observedAnt(Outcome o, const Ant& received);
 
+    Outcome onIntraZoneAnt(const Ant& ant, NodeAddress from);
     Outcome onExternalForward(const Ant& ant, NodeAddress from);
     Outcome onExternalBackward(const Ant& ant, NodeAddress from);
     Outcome atDestination(const Ant& ant);

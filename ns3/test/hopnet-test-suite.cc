@@ -495,6 +495,7 @@ private:
             {"RepairTimeout", c.repairTimeout},
             {"RepairBufferTimeout", c.repairBufferTimeout},
             {"QueryProcessingDelay", c.queryProcessingDelay},
+            {"FloodJitter", c.floodJitter},
         };
         for (const auto& [name, want] : reals) {
             // Exact: the default must be the core's double to the bit.
@@ -505,6 +506,8 @@ private:
             {"QueryDetection", c.queryDetection},
             {"QueryOverhearing", c.queryOverhearing},
             {"NoPheromoneIsLinkFailure", c.noPheromoneIsLinkFailure},
+            {"ResumeOnZoneRoute", c.resumeOnZoneRoute},
+            {"PurgeHeldOnExpiry", c.purgeHeldOnExpiry},
         };
         for (const auto& [name, want] : booleans)
             NS_TEST_EXPECT_MSG_EQ(boolean(name), want, name);
@@ -852,6 +855,11 @@ public:
     Field& Break(double t, uint32_t node) {
         return Move(t, node, Vector(10000.0 + 1000.0 * node, 10000.0, 0.0));
     }
+    /// Node `node` shuts down at `down` and starts again at `up` (the base's lifecycle, #43).
+    Field& Restart(double down, double up, uint32_t node) {
+        m_restarts.push_back({down, up, node});
+        return *this;
+    }
     /// Records node `node` at `t` (FieldRun::samples).
     Field& Sample(double t, uint32_t node) {
         m_checkpoints.emplace_back(t, node);
@@ -931,6 +939,10 @@ public:
             Ptr<MobilityModel> mm = nodes.Get(m.node)->GetObject<MobilityModel>();
             Simulator::Schedule(Seconds(m.t), [mm, to = m.to] { mm->SetPosition(to); });
         }
+        for (const auto& r : m_restarts) {
+            Simulator::Schedule(Seconds(r.down), [this, i = r.node] { Proto(i)->Shutdown(); });
+            Simulator::Schedule(Seconds(r.up), [this, i = r.node] { Proto(i)->Start(); });
+        }
         for (const auto& [t, node] : m_checkpoints) {
             Simulator::Schedule(Seconds(t), [this, t, node] {
                 m_run.samples[{t, node}] = {Proto(node)->Waiting(), Proto(node)->InterRtRecords(),
@@ -960,6 +972,11 @@ private:
         double t;
         uint32_t node;
         Vector to;
+    };
+    struct Restarted {
+        double down;
+        double up;
+        uint32_t node;
     };
 
     static uint32_t Index(const std::string& context) {
@@ -1048,6 +1065,7 @@ private:
     uint32_t m_packets = 0;
     std::vector<double> m_extra;
     std::vector<Moved> m_moves;
+    std::vector<Restarted> m_restarts;
     std::vector<std::pair<double, uint32_t>> m_checkpoints;
 
     FieldRun m_run;
@@ -1228,10 +1246,11 @@ private:
 /// Org rule 7, fidelity "Local-repair buffer": a source with no route to an
 /// address no node has holds at most RepairBufferCapacity packets, the oldest
 /// dropped through the error callback, none before RepairBufferTimeout, and
-/// none once it is over. The adapter purges an expired packet at the next
-/// Hold, Resume or internal-ant tick (#305), so "over" is checked one
-/// InternalAntPeriod later. A probe packet's Hold, while the held ones are
-/// past half the timeout, is the purge opportunity that must expire nothing.
+/// none once it is over. A probe packet's Hold, while the held ones are past
+/// half the timeout, is the purge opportunity that must expire nothing.
+/// When "over" is (#305): PurgeHeldOnExpiry off (the default), an expired
+/// packet goes at the next Hold, Resume or internal-ant tick, so the bound is
+/// RepairBufferTimeout + InternalAntPeriod; on, at its own expiry.
 class HeldQueueBoundsTestCase : public TestCase {
 public:
     HeldQueueBoundsTestCase()
@@ -1239,18 +1258,27 @@ public:
 
 private:
     void DoRun() override {
+        for (const bool onExpiry : {false, true})
+            Run(onExpiry);
+    }
+    void Run(bool onExpiry) {
         constexpr uint32_t kCapacity = 4;
         constexpr double kTimeout = 1.0;
         constexpr double kLast = 3.0 + 0.01 * 9;  // the tenth packet
         constexpr double kProbe = kLast + 0.8;    // the held ones 0.80-0.83 s old
         const double over = kProbe + kTimeout + ::hopnet::core::Config{}.internalAntPeriod;
+        const double lastExpired = kLast + kTimeout + 0.01;  // all but the probe expired
+        const double expired = kProbe + kTimeout + 0.01;     // every held packet expired
         Field f({{0, 0, 0}, {200, 0, 0}, {400, 0, 0}});
         f.With("RepairBufferCapacity", UintegerValue(kCapacity))
             .With("RepairBufferTimeout", DoubleValue(kTimeout))
+            .With("PurgeHeldOnExpiry", BooleanValue(onExpiry))
             .Flow(0, -1, 3.0, 0.01, 10)
             .SendAt(kProbe)
             .Sample(3.5, 0)
             .Sample(kProbe + 0.01, 0)
+            .Sample(lastExpired, 0)
+            .Sample(expired, 0)
             .Sample(over, 0);
         FieldRun r;
         HOPNET_RUN_TWICE(f, 1, over + 1.0, r);
@@ -1271,9 +1299,148 @@ private:
                               "only the oldest evicted");
         NS_TEST_EXPECT_MSG_EQ(r.dropped[10u - kCapacity].second, r.sentUids[10u - kCapacity],
                               "the seventh packet is the one evicted");
+        if (onExpiry) {  // each at its own expiry
+            NS_TEST_EXPECT_MSG_EQ((r.samples[{lastExpired, 0}].waiting), 1u,
+                                  "on: only the probe left once the others expired");
+            NS_TEST_EXPECT_MSG_EQ((r.samples[{expired, 0}].waiting), 0u,
+                                  "on: none once the probe expired");
+            for (uint32_t k = 10u - kCapacity + 1; k < 11u; ++k) {
+                const double sentAt = k < 10u ? 3.0 + 0.01 * k : kProbe;
+                const int64_t late =
+                    r.dropped[k].first - Seconds(sentAt + kTimeout).GetNanoSeconds();
+                NS_TEST_EXPECT_MSG_EQ(r.dropped[k].second, r.sentUids[k], "in the order sent");
+                NS_TEST_EXPECT_MSG_EQ((late >= 0 && late <= 1000), true,
+                                      "on: dropped within 1 us of its timeout");
+            }
+        } else {  // at the next purge opportunity: node 0's internal-ant tick
+            NS_TEST_EXPECT_MSG_EQ((r.samples[{expired, 0}].waiting), kCapacity,
+                                  "off: still held just after the timeout (the bound is "
+                                  "RepairBufferTimeout + InternalAntPeriod)");
+        }
         NS_TEST_EXPECT_MSG_EQ((r.samples[{over, 0}].waiting), 0u, "none after the timeout");
         NS_TEST_EXPECT_MSG_EQ((r.samples[{over, 0}].drops), 11u, "every packet dropped");
         NS_TEST_EXPECT_MSG_EQ(r.received, 0u, "nothing delivered");
+    }
+};
+
+/// #305, PurgeHeldOnExpiry across a restart: node 0 holds a packet from 3.0 s
+/// (its expiry timer set for 4.0 s), shuts down at 3.2 s (the base cancels
+/// every timer) and starts at 3.3 s, then holds another at 3.5 s. Each still
+/// goes at its own expiry.
+class HeldPurgeRestartTestCase : public TestCase {
+public:
+    HeldPurgeRestartTestCase()
+        : TestCase("failure: PurgeHeldOnExpiry keeps its timer across a restart (#305)") {}
+
+private:
+    void DoRun() override {
+        Field f({{0, 0, 0}, {200, 0, 0}, {400, 0, 0}});
+        f.With("RepairBufferTimeout", DoubleValue(1.0))
+            .With("PurgeHeldOnExpiry", BooleanValue(true))
+            .Flow(0, -1, 3.0, 0.5, 2)
+            .Restart(3.2, 3.3, 0)
+            .Sample(3.6, 0)
+            .Sample(4.01, 0)
+            .Sample(4.51, 0);
+        FieldRun r;
+        HOPNET_RUN_TWICE(f, 1, 5.0, r);
+        NS_TEST_ASSERT_MSG_EQ(r.sent, 2u, "packets sent");
+        NS_TEST_EXPECT_MSG_EQ((r.samples[{3.6, 0}].waiting), 2u, "both held");
+        NS_TEST_EXPECT_MSG_EQ((r.samples[{4.01, 0}].waiting), 1u,
+                              "the first goes at its expiry, after the restart");
+        NS_TEST_EXPECT_MSG_EQ((r.samples[{4.51, 0}].waiting), 0u, "the second at its own");
+    }
+};
+
+/// #304: the chain 0-1-2-3, ZoneRadius 3, a flow 0 -> 3 (three hops, inside
+/// the zone) from 10 ms, before any internal ant. Node 0 holds the packets
+/// sent before an internal ant brings node 3 into its IntraRT (no peripheral
+/// node at three hops yet, so no discovery and no InterRT route). (#304's
+/// own five-node run has a diamond 1-{2, 3}-4, where #306's collisions keep
+/// node 4 out of node 0's zone at 828d66c.)
+class ResumeOnZoneRouteTestCase : public TestCase {
+public:
+    ResumeOnZoneRouteTestCase()
+        : TestCase("failure: packets held until the IntraRT finds the destination (#304)") {}
+
+private:
+    void DoRun() override {
+        // The resumed packets leave node 0 in one burst, its first unicast to
+        // node 1: ns-3's ARP pending queue (3 packets by default) would drop
+        // most of it before the radio. Raised for this case, restored after.
+        TypeId::AttributeInformation info;
+        NS_TEST_ASSERT_MSG_EQ(
+            TypeId::LookupByName("ns3::ArpCache").LookupAttributeByName("PendingQueueSize", &info),
+            true, "ArpCache::PendingQueueSize");
+        struct Restore {
+            Ptr<const AttributeValue> value;
+            ~Restore() { Config::SetDefault("ns3::ArpCache::PendingQueueSize", *value); }
+        } restore{info.initialValue};
+        Config::SetDefault("ns3::ArpCache::PendingQueueSize", UintegerValue(64));
+        for (const bool on : {false, true}) {
+            Field f({{0, 0, 0}, {200, 0, 0}, {400, 0, 0}, {600, 0, 0}});
+            f.With("ZoneRadius", UintegerValue(3))
+                .With("ResumeOnZoneRoute", BooleanValue(on))
+                .Flow(0, 3, 0.01, 0.1, 40);
+            FieldRun r;
+            HOPNET_RUN_TWICE(f, 1, 6.0, r);
+            NS_TEST_ASSERT_MSG_EQ(r.sent, 40u, "packets sent");
+            NS_TEST_EXPECT_MSG_GT(Count(r.decisions, 0, kQueue), 0u, "node 0 holds the first ones");
+            NS_TEST_EXPECT_MSG_EQ(Count(r.antTx, 0, kExternal), 0u, "no discovery: no peripheral");
+            NS_TEST_EXPECT_MSG_EQ(r.waiting[0], 0u, "nothing left waiting at node 0");
+            if (!on) {  // the defect as it stands: every held packet waits out the timeout
+                NS_TEST_EXPECT_MSG_EQ(r.routeErrorDrops[0], Count(r.decisions, 0, kQueue),
+                                      "off: node 0 drops every packet it held");
+                NS_TEST_EXPECT_MSG_EQ(r.received + r.routeErrorDrops[0], r.sent,
+                                      "off: the rest reach node 3");
+                continue;
+            }
+            NS_TEST_EXPECT_MSG_EQ(r.routeErrorDrops[0], 0u, "on: node 0 drops none of them");
+            NS_TEST_EXPECT_MSG_EQ(r.received, r.sent, "on: every packet reaches node 3");
+        }
+    }
+};
+
+/// #306, fidelity "Flood jitter": a chain with a diamond, 0-1-2-{3, 4}-5-6,
+/// radius 2. Node 0's only peripheral node is 2, and 2 reaches its peripheral
+/// node 5 through 3 and through 4. Nodes 3 and 4 hear each internal ant of
+/// node 2 (and of node 5) at one instant; re-broadcast at once, the two copies
+/// collide at node 5 (at node 2), every period, so node 5 never enters node
+/// 2's zone and the discovery dies at node 2 (FloodJitter 0, the default,
+/// asserted as it is). With FloodJitter the copies part, and the discovery
+/// from 0 reaches 6.
+class DiamondDiscoveryTestCase : public TestCase {
+public:
+    DiamondDiscoveryTestCase()
+        : TestCase("discovery: a bordercaster reaching its peripheral node two ways (#306)") {}
+
+private:
+    void DoRun() override {
+        for (const double jitter : {0.0, 0.01}) {
+            Field f({{0, 0, 0},
+                     {200, 0, 0},
+                     {400, 0, 0},
+                     {600, 100, 0},
+                     {600, -100, 0},
+                     {800, 0, 0},
+                     {1000, 0, 0}});
+            f.With("FloodJitter", DoubleValue(jitter)).Flow(0, 6, 3.0, 0.1, 70);
+            FieldRun r;
+            HOPNET_RUN_TWICE(f, 1, 11.0, r);
+            NS_TEST_ASSERT_MSG_EQ(r.sent, 70u, "packets sent");
+            NS_TEST_EXPECT_MSG_GT(Count(r.antRx, 2, kExternal), 0u,
+                                  "node 2 receives the discovery");
+            if (jitter == 0.0) {
+                NS_TEST_EXPECT_MSG_EQ(Count(r.antTx, 2, kExternal), 0u,
+                                      "no jitter: node 2 has no peripheral node to send to");
+                NS_TEST_EXPECT_MSG_EQ(r.received, 0u, "no jitter: nothing delivered");
+                continue;
+            }
+            NS_TEST_EXPECT_MSG_GT(Count(r.antTx, 2, kExternal), 0u, "node 2 bordercasts it");
+            NS_TEST_EXPECT_MSG_GT(Count(r.antRx, 6, kExternal), 0u, "the discovery reaches node 6");
+            NS_TEST_EXPECT_MSG_GT(Count(r.antRx, 0, kBackward), 0u, "node 6 answers node 0");
+            NS_TEST_EXPECT_MSG_GT(r.received, 0u, "packets reach node 6");
+        }
     }
 };
 
@@ -1297,6 +1464,9 @@ public:
         AddTestCase(new RepairSucceedsTestCase, TestCase::Duration::QUICK);
         AddTestCase(new RepairFailsTestCase, TestCase::Duration::QUICK);
         AddTestCase(new HeldQueueBoundsTestCase, TestCase::Duration::QUICK);
+        AddTestCase(new HeldPurgeRestartTestCase, TestCase::Duration::QUICK);
+        AddTestCase(new ResumeOnZoneRouteTestCase, TestCase::Duration::QUICK);
+        AddTestCase(new DiamondDiscoveryTestCase, TestCase::Duration::QUICK);
     }
 };
 

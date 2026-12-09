@@ -117,6 +117,9 @@ void TestInterRtHitAtPeripheral(Checker& c);
 void TestTravelledBound(Checker& c);
 void TestInterZoneMalformed(Checker& c);
 void TestDataWire(Checker& c);
+void TestResumeOnZoneRoute(Checker& c);
+void TestBordercastDiamond(Checker& c);
+void TestFloodJitter(Checker& c);
 void TestInterZoneDeterminism(Checker& c);
 void TestRepairSuccess(Checker& c);
 void TestRepairFailure(Checker& c);
@@ -154,6 +157,8 @@ inline const std::vector<NamedTest>& AllTests() {
         {"determinism", TestDeterminism},
         {"bordercast-fig41", TestBordercastFig41},
         {"bordercast-skip-best-neighbour", TestBordercastSkipByBestNeighbour},
+        {"bordercast-diamond", TestBordercastDiamond},
+        {"flood-jitter", TestFloodJitter},
         {"query-detection", TestQueryDetection},
         {"query-overhearing", TestQueryOverhearing},
         {"query-delay", TestQueryDelay},
@@ -163,6 +168,7 @@ inline const std::vector<NamedTest>& AllTests() {
         {"interrt-table", TestInterRtTable},
         {"interrt-expiry", TestInterRtExpiry},
         {"discovery-retry", TestDiscoveryRetry},
+        {"resume-on-zone-route", TestResumeOnZoneRoute},
         {"zone-node-moves-away", TestZoneNodeMovesAway},
         {"zone-node-stays", TestZoneNodeStays},
         {"data-send-failure", TestDataSendFailure},

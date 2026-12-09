@@ -1,0 +1,40 @@
+# The purge-on-expiry A/B (#305): HOPNET with Config::purgeHeldOnExpiry off
+# (the default, arm `base`: an expired held packet is dropped at the next
+# Hold, Resume or internal-ant tick) against on (arm `expiry`: a timer drops
+# it at its RepairBufferTimeout; fidelity "Local-repair buffer"), at one
+# source_sha, the smoke's two families (smoke.yaml: cells, image and seeds
+# unchanged), 20 paired seeds each. Pre-registered with the switch, not
+# dispatched: no default moves on this plan. It reports the paired 95 % CI of
+# `expiry` minus `base` per cell; whether the default moves is the
+# maintainer's decision on those verdicts.
+#
+# Before dispatch, add `source_sha:` = the merge commit of the PR that adds
+# PurgeHeldOnExpiry, read from that PR (a commit with the attribute; `main`
+# before it has none, and the `expiry` arm would stop on an unknown
+# attribute). Then:
+#
+#   pip install pyyaml
+#   P=tools/bench/campaigns/purge-expiry-ab.yaml
+#   C="python3 ../ns3-tools/python/ns3_tool/campaign.py"   # or `ns3-campaign`
+#   $C plan $P; $C dispatch $P --cap 4; $C status $P --brief
+#   $C collect $P --out .campaign/purge-expiry-ab/cells
+#   $C verdicts $P --dir .campaign/purge-expiry-ab/cells
+generation: purge-expiry-ab
+ref: main
+repo: swarm-routing/HOPNET
+workflow: benchmark-cell.yml
+program: routing-compare
+cap: 4
+control: base
+image: ghcr.io/swarm-routing/ns3-dev@sha256:adf4c856ebf6942ebf3006d1cc12e911ef36257f2cfd96492d8a7b44eeb79b6b
+
+arms:
+  base: ""
+  expiry: "--ns3::hopnet::RoutingProtocol::PurgeHeldOnExpiry=true"
+
+cells:
+  grid-rwp: {workflow: benchmark-cell.yml, inputs: {harness: routing-compare, args: "--scenario=paper --nNodes=50 --time=300 --areaX=1500 --areaY=300 --speed=20 --pause=30 --range=300 --propagation=range --mobility=rwp --transport=udp --diag --runs=10 --protocols=hopnet"}, blocks: [1, 11]}
+  static-mesh: {workflow: benchmark-cell.yml, inputs: {harness: routing-compare, args: "--scenario=paper --nNodes=50 --time=300 --areaX=1500 --areaY=300 --speed=20 --pause=300 --range=300 --propagation=range --mobility=rwp --transport=udp --diag --runs=10 --protocols=hopnet"}, blocks: [1, 11]}
+
+jobs:
+  - {arms: [base, expiry], cells: "*"}

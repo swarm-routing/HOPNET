@@ -170,6 +170,26 @@ TypeId RoutingProtocol::GetTypeId() {
                           BooleanValue(kDefaults.noPheromoneIsLinkFailure),
                           MakeBooleanAccessor(&RoutingProtocol::m_noPheromoneIsLinkFailure),
                           MakeBooleanChecker())
+            .AddAttribute("ResumeOnZoneRoute",
+                          "Held data is re-offered when an internal ant brings its destination "
+                          "into the IntraRT (#304; fidelity \"Held data when the destination "
+                          "enters the zone\"); false = only on an InterRT route.",
+                          BooleanValue(kDefaults.resumeOnZoneRoute),
+                          MakeBooleanAccessor(&RoutingProtocol::m_resumeOnZoneRoute),
+                          MakeBooleanChecker())
+            .AddAttribute("PurgeHeldOnExpiry",
+                          "A held data packet is dropped when its RepairBufferTimeout expires, "
+                          "by a timer (#305; fidelity \"Local-repair buffer\"); false = at the "
+                          "next Hold, Resume or internal-ant tick after it.",
+                          BooleanValue(kDefaults.purgeHeldOnExpiry),
+                          MakeBooleanAccessor(&RoutingProtocol::m_purgeHeldOnExpiry),
+                          MakeBooleanChecker())
+            .AddAttribute("FloodJitter",
+                          "A re-broadcast internal forward ant waits U[0, this) seconds first "
+                          "(#306; fidelity \"Flood jitter\"). At least 0; 0 = at once.",
+                          DoubleValue(kDefaults.floodJitter),
+                          MakeDoubleAccessor(&RoutingProtocol::m_floodJitter),
+                          MakeDoubleChecker<double>(0.0))
             .AddTraceSource("AntTx", "An ant this node sent (core::AntType byte, broadcast).",
                             MakeTraceSourceAccessor(&RoutingProtocol::m_antTx),
                             "ns3::hopnet::RoutingProtocol::AntTxCallback")
@@ -201,7 +221,9 @@ RoutingProtocol::RoutingProtocol()
       m_repairBufferTimeout(kDefaults.repairBufferTimeout),
       m_queryDetection(kDefaults.queryDetection), m_queryOverhearing(kDefaults.queryOverhearing),
       m_queryProcessingDelay(kDefaults.queryProcessingDelay),
-      m_noPheromoneIsLinkFailure(kDefaults.noPheromoneIsLinkFailure) {}
+      m_noPheromoneIsLinkFailure(kDefaults.noPheromoneIsLinkFailure),
+      m_resumeOnZoneRoute(kDefaults.resumeOnZoneRoute),
+      m_purgeHeldOnExpiry(kDefaults.purgeHeldOnExpiry), m_floodJitter(kDefaults.floodJitter) {}
 
 core::Config RoutingProtocol::CoreConfig() const {
     // The checkers hold the inclusive bounds; what a checker cannot say (a
@@ -236,6 +258,9 @@ core::Config RoutingProtocol::CoreConfig() const {
     c.queryOverhearing = m_queryOverhearing;
     c.queryProcessingDelay = m_queryProcessingDelay;
     c.noPheromoneIsLinkFailure = m_noPheromoneIsLinkFailure;
+    c.resumeOnZoneRoute = m_resumeOnZoneRoute;
+    c.purgeHeldOnExpiry = m_purgeHeldOnExpiry;
+    c.floodJitter = m_floodJitter;
     return c;
 }
 
@@ -276,6 +301,20 @@ void RoutingProtocol::DoDispose() {
     m_intra.reset();
 }
 
+void RoutingProtocol::DoNodeShutdown() {
+    m_purgeArmed = false;
+}
+
+void RoutingProtocol::DoNodeCrash() {
+    m_purgeArmed = false;
+}
+
+void RoutingProtocol::DoNodeStart() {
+    if (!m_purgeHeldOnExpiry) return;  // the default path as before
+    PurgeWaiting();                    // what expired while down, so the timer is ahead
+    ArmPurge();
+}
+
 uint32_t RoutingProtocol::IntraRtCells() const {
     return m_intra ? static_cast<uint32_t>(m_intra->table().size()) : 0;
 }
@@ -307,7 +346,19 @@ void RoutingProtocol::Process(const core::Outcome& o, Data* data, core::DataHead
     for (const auto& d : o.decisions) {
         switch (d.action) {
         case RouteAction::Broadcast:
-            SendAnt(d);
+            // The flood jitter (#306): at most historyCapacity broadcasts
+            // wait; past that one goes at once (org rule 7), as a bordercast
+            // past the query-processing delay's bound does.
+            if (o.broadcastWait > 0.0 && m_intra &&
+                m_jitteredBroadcasts < m_intra->config().historyCapacity) {
+                ++m_jitteredBroadcasts;
+                Timers().schedule(o.broadcastWait, [this, d] {
+                    --m_jitteredBroadcasts;
+                    if (m_intra) SendAnt(d);
+                });
+            } else {
+                SendAnt(d);
+            }
             break;
         case RouteAction::Unicast:
             if (d.message) {
@@ -380,7 +431,7 @@ void RoutingProtocol::DropData(const Data& data) {
 }
 
 void RoutingProtocol::Hold(const Data& data, const core::DataHeader& header) {
-    // Config::repairBufferCapacity packets, each at most repairBufferTimeout
+    // Config::repairBufferCapacity packets, none sent after repairBufferTimeout
     // (fidelity, "Local-repair buffer"): the oldest go while it is full, so a
     // capacity lowered at run time holds from the next packet on.
     PurgeWaiting();
@@ -389,6 +440,22 @@ void RoutingProtocol::Hold(const Data& data, const core::DataHeader& header) {
         m_waiting.pop_front();
     }
     m_waiting.push_back(Held{data, std::make_unique<core::DataHeader>(header), Simulator::Now()});
+    ArmPurge();
+}
+
+void RoutingProtocol::ArmPurge() {
+    // m_waiting is oldest first (Hold appends; Resume and Discard keep the
+    // order), so the front expires first. A packet is past its timeout once
+    // Now() - since exceeds it (PurgeWaiting), hence one time step after (a
+    // nanosecond at ns-3's default resolution; never zero at a coarser one).
+    if (!m_purgeHeldOnExpiry || m_purgeArmed || m_waiting.empty()) return;
+    const Time due = m_waiting.front().since + Seconds(m_repairBufferTimeout) + TimeStep(1);
+    m_purgeArmed = true;
+    Timers().schedule((due - Simulator::Now()).GetSeconds(), [this] {
+        m_purgeArmed = false;
+        PurgeWaiting();
+        ArmPurge();
+    });
 }
 
 void RoutingProtocol::Resume(swarm::core::NodeAddress dest) {

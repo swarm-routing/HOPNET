@@ -99,6 +99,13 @@ struct Config {
     std::size_t repairBufferCapacity = 64;
     Time repairBufferTimeout = 3.0;
 
+    /// The adapter drops a held packet when its repairBufferTimeout expires,
+    /// by a timer for the oldest one (#305). false (the default) = at the next
+    /// Hold, Resume or internal-ant tick after it: a packet is never sent
+    /// after its timeout, but stays held (and counted) up to
+    /// repairBufferTimeout + internalAntPeriod. Fidelity "Local-repair buffer".
+    bool purgeHeldOnExpiry = false;
+
     /// Query control of route discovery: (b)'s skip rule (fidelity "Query
     /// control"), plus, when true, ZRP's query detection and early
     /// termination (#5 (q), maintainer decision 2026-11-13): every node that
@@ -129,6 +136,18 @@ struct Config {
     /// delay": 0.1 s, repo choice. 0 = bordercast at once.
     Time queryProcessingDelay = 0.1;
 
+    /// Forwarding jitter on the zone-limited flood (#306; RFC 5148 §5.3): a
+    /// node that re-broadcasts an internal forward ant waits U[0, floodJitter)
+    /// seconds first, drawn from the IRng. Without it, two neighbours that
+    /// receive one copy together re-broadcast it together, and the copies
+    /// collide at every node both reach (a bordercaster then misses a
+    /// peripheral node it reaches through two neighbours). The source's own
+    /// ant leaves at its timer as before. The adapter lets at most
+    /// historyCapacity re-broadcasts wait; past that one goes at once (org
+    /// rule 7). Fidelity "Flood jitter": repo choice, [W07] gives none. 0 = at
+    /// once (off, the default; no draw is made).
+    Time floodJitter = 0.0;
+
     /// Inter-zone data (a packet with a route) that finds no neighbour with
     /// pheromone toward its next Path node is handled as a data transmission
     /// that failed with no other neighbour (#5 (e)): at the source its record
@@ -136,6 +155,15 @@ struct Config {
     /// (m)). #5 (r), maintainer decision 2026-11-13; false = the drop of
     /// [W07] p. 34 (fidelity "A data packet is dropped..."), for an A/B.
     bool noPheromoneIsLinkFailure = true;
+
+    /// Packets held for a destination with no route (Queue) are offered to
+    /// resume() when an internal ant gives the destination's IntraRT column
+    /// its first cell, as when an InterRT route is stored (#304); unless a
+    /// local repair for it runs here, which resumes on its own backward ant.
+    /// Fidelity "Held data when the destination enters the zone": repo choice,
+    /// [W07] is silent. false (the default) = re-offered only on an InterRT
+    /// route; the rest wait out repairBufferTimeout.
+    bool resumeOnZoneRoute = false;
 
     /// Hops an external ant or a data packet may travel in all, bordercasters
     /// and transit relays alike: the Path cap's 100, which is what AntHocNet's
