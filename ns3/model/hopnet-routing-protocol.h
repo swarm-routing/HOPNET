@@ -23,10 +23,13 @@
 //    node's own through the loopback first, so its transport header is on it).
 //    InterZone::routeData decides: Deliver (DataHeader off, to the transport),
 //    Unicast (DataHeader on, as the call left it, to the next hop), Queue (held
-//    here, Config::repairBufferCapacity packets, each at most
-//    Config::repairBufferTimeout, offered to resume() when an InterRT route to
-//    its destination is stored, or, with Config::resumeOnZoneRoute (#304),
-//    when an internal ant brings it into the IntraRT: Outcome::routeReady),
+//    here, Config::repairBufferCapacity packets, each never sent after
+//    Config::repairBufferTimeout and dropped at the next Hold, Resume or
+//    internal-ant tick after it (so held up to repairBufferTimeout +
+//    internalAntPeriod; with Config::purgeHeldOnExpiry, #305, at its expiry
+//    by a timer), offered to resume() when an InterRT route to its
+//    destination is stored, or, with Config::resumeOnZoneRoute (#304), when
+//    an internal ant brings it into the IntraRT: Outcome::routeReady),
 //    Drop (through the stack's error callback);
 //    DiscardPending drops what is held for a destination;
 //  - a local repair's wait: InterZone::onRepairTimeout after repairWait;
@@ -103,6 +106,11 @@ public:
 protected:
     void DoInitialize() override;
     void DoDispose() override;
+    /// The base cancels every timer on the way down (#305: the purge timer
+    /// with it), so the purge is re-armed when the node starts again.
+    void DoNodeShutdown() override;
+    void DoNodeCrash() override;
+    void DoNodeStart() override;
 
     uint16_t ControlPort() const override { return kHopnetPort; }
     Ipv4Address SelectNextHop(Ipv4Address dst, Ipv4Address src, Ipv4Address prev,
@@ -148,10 +156,14 @@ private:
     void Resume(swarm::core::NodeAddress dest);
     void Discard(swarm::core::NodeAddress dest);
     void PurgeWaiting();
+    /// With Config::purgeHeldOnExpiry (#305): a timer for the oldest held
+    /// packet's expiry, unless one is set; it purges and sets the next.
+    void ArmPurge();
 
     std::unique_ptr<core::IntraZone> m_intra;
     std::unique_ptr<core::InterZone> m_inter;
     std::deque<Held> m_waiting;
+    bool m_purgeArmed = false;
     /// Flood re-broadcasts waiting out their jitter (#306), at most
     /// Config::historyCapacity.
     std::size_t m_jitteredBroadcasts = 0;
@@ -177,6 +189,7 @@ private:
     double m_queryProcessingDelay;
     bool m_noPheromoneIsLinkFailure;
     bool m_resumeOnZoneRoute;
+    bool m_purgeHeldOnExpiry;
     double m_floodJitter;
     TracedCallback<uint8_t, bool> m_antTx;
     TracedCallback<uint8_t> m_antOverheard;

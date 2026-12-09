@@ -177,6 +177,13 @@ TypeId RoutingProtocol::GetTypeId() {
                           BooleanValue(kDefaults.resumeOnZoneRoute),
                           MakeBooleanAccessor(&RoutingProtocol::m_resumeOnZoneRoute),
                           MakeBooleanChecker())
+            .AddAttribute("PurgeHeldOnExpiry",
+                          "A held data packet is dropped when its RepairBufferTimeout expires, "
+                          "by a timer (#305; fidelity \"Local-repair buffer\"); false = at the "
+                          "next Hold, Resume or internal-ant tick after it.",
+                          BooleanValue(kDefaults.purgeHeldOnExpiry),
+                          MakeBooleanAccessor(&RoutingProtocol::m_purgeHeldOnExpiry),
+                          MakeBooleanChecker())
             .AddAttribute("FloodJitter",
                           "A re-broadcast internal forward ant waits U[0, this) seconds first "
                           "(#306; fidelity \"Flood jitter\"). At least 0; 0 = at once.",
@@ -215,7 +222,8 @@ RoutingProtocol::RoutingProtocol()
       m_queryDetection(kDefaults.queryDetection), m_queryOverhearing(kDefaults.queryOverhearing),
       m_queryProcessingDelay(kDefaults.queryProcessingDelay),
       m_noPheromoneIsLinkFailure(kDefaults.noPheromoneIsLinkFailure),
-      m_resumeOnZoneRoute(kDefaults.resumeOnZoneRoute), m_floodJitter(kDefaults.floodJitter) {}
+      m_resumeOnZoneRoute(kDefaults.resumeOnZoneRoute),
+      m_purgeHeldOnExpiry(kDefaults.purgeHeldOnExpiry), m_floodJitter(kDefaults.floodJitter) {}
 
 core::Config RoutingProtocol::CoreConfig() const {
     // The checkers hold the inclusive bounds; what a checker cannot say (a
@@ -251,6 +259,7 @@ core::Config RoutingProtocol::CoreConfig() const {
     c.queryProcessingDelay = m_queryProcessingDelay;
     c.noPheromoneIsLinkFailure = m_noPheromoneIsLinkFailure;
     c.resumeOnZoneRoute = m_resumeOnZoneRoute;
+    c.purgeHeldOnExpiry = m_purgeHeldOnExpiry;
     c.floodJitter = m_floodJitter;
     return c;
 }
@@ -290,6 +299,20 @@ void RoutingProtocol::DoDispose() {
     m_waiting.clear();
     m_inter.reset();
     m_intra.reset();
+}
+
+void RoutingProtocol::DoNodeShutdown() {
+    m_purgeArmed = false;
+}
+
+void RoutingProtocol::DoNodeCrash() {
+    m_purgeArmed = false;
+}
+
+void RoutingProtocol::DoNodeStart() {
+    if (!m_purgeHeldOnExpiry) return;  // the default path as before
+    PurgeWaiting();                    // what expired while down, so the timer is ahead
+    ArmPurge();
 }
 
 uint32_t RoutingProtocol::IntraRtCells() const {
@@ -408,7 +431,7 @@ void RoutingProtocol::DropData(const Data& data) {
 }
 
 void RoutingProtocol::Hold(const Data& data, const core::DataHeader& header) {
-    // Config::repairBufferCapacity packets, each at most repairBufferTimeout
+    // Config::repairBufferCapacity packets, none sent after repairBufferTimeout
     // (fidelity, "Local-repair buffer"): the oldest go while it is full, so a
     // capacity lowered at run time holds from the next packet on.
     PurgeWaiting();
@@ -417,6 +440,22 @@ void RoutingProtocol::Hold(const Data& data, const core::DataHeader& header) {
         m_waiting.pop_front();
     }
     m_waiting.push_back(Held{data, std::make_unique<core::DataHeader>(header), Simulator::Now()});
+    ArmPurge();
+}
+
+void RoutingProtocol::ArmPurge() {
+    // m_waiting is oldest first (Hold appends; Resume and Discard keep the
+    // order), so the front expires first. A packet is past its timeout once
+    // Now() - since exceeds it (PurgeWaiting), hence one time step after (a
+    // nanosecond at ns-3's default resolution; never zero at a coarser one).
+    if (!m_purgeHeldOnExpiry || m_purgeArmed || m_waiting.empty()) return;
+    const Time due = m_waiting.front().since + Seconds(m_repairBufferTimeout) + TimeStep(1);
+    m_purgeArmed = true;
+    Timers().schedule((due - Simulator::Now()).GetSeconds(), [this] {
+        m_purgeArmed = false;
+        PurgeWaiting();
+        ArmPurge();
+    });
 }
 
 void RoutingProtocol::Resume(swarm::core::NodeAddress dest) {
