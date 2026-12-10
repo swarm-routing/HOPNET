@@ -8,7 +8,7 @@
 # 20 seeds (1-20) in two jobs of 10 per cell (blocks: --firstRun=1 and 11; a
 # grid-rwp seed took 244 s on one core, #5, so 20 in one job would come close
 # to the 6 h job ceiling on a slower runner). Both arms run on the org's
-# shared benchmark image by digest, ns3-dev 3.49-optimized (adf4c85), with
+# shared benchmark image by digest, ns3-dev 3.49-optimized (63dd729, ns3-image.lock's), with
 # routing-bench at sim-tools 5c2e6b9 (benchmark-cell.yml): the maintainer's
 # decision of 2026-12-08, one image and one harness for every protocol
 # (https://github.com/swarm-routing/.github/issues/1197#issuecomment-7517798833).

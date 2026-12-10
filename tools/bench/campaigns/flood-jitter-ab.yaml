@@ -23,7 +23,10 @@ workflow: benchmark-cell.yml
 program: routing-compare
 cap: 4
 control: base
-image: ghcr.io/swarm-routing/ns3-dev@sha256:adf4c856ebf6942ebf3006d1cc12e911ef36257f2cfd96492d8a7b44eeb79b6b
+# The smoke's image, moved from adf4c85 to 63dd729 before any dispatch: the
+# sim-containers 31db631 rebuild that ns3-image.lock pins since
+# swarm-routing/.github#1246 (a new plan must run the lock's digest).
+image: ghcr.io/swarm-routing/ns3-dev@sha256:63dd729d70e570d4a6f39a5a0a5b415f47f048088925e8bf523a3a902c4a214d
 
 arms:
   base: ""
