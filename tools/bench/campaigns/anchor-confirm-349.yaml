@@ -27,7 +27,9 @@
 #     s = 2 reported, not decisive.
 #
 # What differs from the last round, and why:
-#   - image: the shared ns3-dev 3.49-optimized digest (adf4c85), not
+#   - image: the shared ns3-dev 3.49-optimized digest (63dd729, the
+#     sim-containers 31db631 rebuild that swarm-routing/.github's
+#     ns3-image.lock pins since swarm-routing/.github#1246), not
 #     3.48-optimized (5585a93); routing-bench at sim-tools 5c2e6b9 (with the
 #     NS3-001 AODV guard), not ns3-tools 3d279b8; AntHocNet at its v2.7.0
 #     release commit 3a01ac8, not main's c3230ded (#113). The image is this
@@ -99,8 +101,9 @@ repo: swarm-routing/HOPNET
 source_sha: 828d66c59348e690e62f4d6b083bbd3a582dd724
 workflow: benchmark-cell.yml
 program: routing-compare
-# ns3-dev 3.49-optimized (adf4c85), the org's shared benchmark image (#303).
-image: ghcr.io/swarm-routing/ns3-dev@sha256:adf4c856ebf6942ebf3006d1cc12e911ef36257f2cfd96492d8a7b44eeb79b6b
+# ns3-dev 3.49-optimized (63dd729), the org's shared benchmark image (#303;
+# ns3-image.lock's IMAGE_OPTIMIZED_DIGEST, swarm-routing/.github#1246).
+image: ghcr.io/swarm-routing/ns3-dev@sha256:63dd729d70e570d4a6f39a5a0a5b415f47f048088925e8bf523a3a902c4a214d
 cap: 4
 control: pilot
 reference: anthocnet
