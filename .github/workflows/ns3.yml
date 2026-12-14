@@ -46,7 +46,7 @@ concurrency:
 
 jobs:
   ci:
-    uses: swarm-routing/.github/.github/workflows/reusable-ns3-ci.yml@cad8e89e0eb710e0e4c839e816d5aecaf1ff5f44 # main@2026-12-10
+    uses: swarm-routing/.github/.github/workflows/reusable-ns3-ci.yml@eb96599f0df4227cbe860db6f6e428bae7d8b44f # main@2026-12-14
     with:
       modules: hopnet=ns3
       # released versions (swarm-routing/ns3-swarm-core#134); the moving refs in the
@@ -77,4 +77,4 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    uses: swarm-routing/.github/.github/workflows/reusable-codecov.yml@cad8e89e0eb710e0e4c839e816d5aecaf1ff5f44 # main@2026-12-10
+    uses: swarm-routing/.github/.github/workflows/reusable-codecov.yml@eb96599f0df4227cbe860db6f6e428bae7d8b44f # main@2026-12-14
