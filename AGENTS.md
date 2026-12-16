@@ -68,7 +68,7 @@ given by digest, and runs `routing-compare`. Since the maintainer's decision
 of 2026-12-08 (https://github.com/swarm-routing/.github/issues/1197#issuecomment-7517798833),
 every campaign runs on the org's shared pins: ns3-dev 3.49-optimized by digest
 (`sha256:63dd729d…`, `smoke.yaml`'s `image`, swarm-routing/.github's `ns3-image.lock`) and routing-bench at sim-tools
-`5c2e6b9` (with the NS3-001 AODV guard); the pilots' 3.48 cells stay the
+`c0b3238` (with the NS3-001 AODV guard); the pilots' 3.48 cells stay the
 record (`docs/anchor-verdict.md`). Campaign plans live in
 `tools/bench/campaigns/` and run through `ns3-campaign` (swarm-routing/ns3-tools
 `python/ns3_tool/change_plan.py`; its docstring is the plan format).
