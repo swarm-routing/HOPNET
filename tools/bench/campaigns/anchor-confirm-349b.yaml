@@ -1,0 +1,139 @@
+# The confirmation run of the anchor infeasibility verdict on the shared pins,
+# re-registered as `anchor-confirm-349b` (#302). It replaces
+# anchor-confirm-349.yaml, which stays unchanged as the record of what was
+# pre-registered and never ran.
+#
+# Why it was re-registered: anchor-confirm-349 is `freeze: true` at ref
+# 828d66c, and its tag campaign/anchor-confirm-349 could not be created.
+# campaign-tag.yml's run 49829315582 (2026-12-16) was refused when it created
+# the ref: "Resource not accessible by integration (HTTP 403)", at
+# https://docs.github.com/rest/git/refs#create-a-reference. 828d66c's
+# .github/workflows differ from main's (benchmark-cell.yml among them), and the
+# workflow's token cannot create a ref at such a commit. So no cell of
+# anchor-confirm-349 can run frozen. A new generation at a ref on current main
+# takes its place; the old plan is not edited, since a plan's generation names
+# what was pre-registered.
+#
+# Background, as anchor-confirm-349 gave it: docs/anchor-verdict.md
+# (2026-11-14) rests on the last pilot round, `pilot-3` and `pilot-3-area300`,
+# run on ns3-dev 3.48-optimized with routing-bench at ns3-tools 3d279b8. The
+# maintainer's decision of 2026-12-08 moves every campaign to one ns-3.49 image
+# and one harness, and keeps earlier verdicts as run; HOPNET's counts as a
+# release result only after one confirmation run on the shared pins
+# (https://github.com/swarm-routing/.github/issues/1197#issuecomment-7517798833,
+# point 3). pilot*.yaml stay as they ran, the record.
+#
+# The design: anchor-confirm-349's, unchanged.
+#   - the same three cells: s = 1 at 1500 m x 500 m (pilot-3's pilot-s1), s = 2
+#     at 3000 m x 1000 m with 200 nodes (pilot-3's pilot-s2), and s = 1 at the
+#     thesis's printed 1500 m x 300 m (pilot-3-area300's pilot-s1, here
+#     pilot-s1-area300);
+#   - the same field flags (one 900 s invocation per seed, both arms in it, so
+#     every seed is paired), seeds 1-20, and the same thresholds and go/no-go
+#     table, pre-registered on #5 (https://github.com/swarm-routing/HOPNET/issues/5#issuecomment-6845052808,
+#     kept for the last round in
+#     https://github.com/swarm-routing/HOPNET/issues/5#issuecomment-6867580858
+#     and https://github.com/swarm-routing/HOPNET/issues/5#issuecomment-6870386731):
+#     A, HOPNET's mean PDR at s = 1 >= 92 %; B, AntHocNet's >= 91 %;
+#       A met,     B met     -> Go
+#       A met,     B not met -> Go, with the flag
+#       A not met, B met     -> No-go (reconstruction)
+#       A not met, B not met -> No-go (scenario)
+#     s = 2 reported, not decisive.
+#   - seeds 1-20, not the pilots' 1-5: the cross-image rule's confirmation
+#     re-runs the published side "paired, same source_sha, >= 20 seeds"
+#     (swarm-routing/AntHocNet docs/benchmarks/methodology.md, "Earlier
+#     numbers" and "Cross-image rule", read at
+#     cf16e54fee899f45be222361f9dcd20fddf5d8e6). This run keeps the paired and
+#     >= 20-seed parts of that rule, not the same-source_sha part (below).
+#
+# What differs from anchor-confirm-349, and why:
+#   - ref and source_sha: main at 73e93ee (the merge of #339), not 828d66c, so
+#     that campaign-tag.yml can tag it. The commits that changed core/ or ns3/
+#     between the two (git log 828d66c..73e93ee -- core ns3): #310 (flood
+#     jitter), #311 (re-offer held data when the destination enters the zone),
+#     #312 (drop a held packet when its buffer timeout expires). Each ships
+#     default off, so the HOPNET this run measures behaves as 828d66c's with
+#     main's defaults.
+#   - image: ns3-dev 3.49-optimized at 3217557, ns3-image.lock's
+#     IMAGE_OPTIMIZED_DIGEST on swarm-routing/.github main today, not 08be8f9.
+#   - routing-bench: sim-tools c0b3238 (v1.3.0, ns3-image.lock's
+#     ROUTING_BENCH_BUILD_COMMIT), the commit benchmark-cell.yml names at
+#     `ref`, not 5c2e6b9. swarm-core (swarm-adapter-ns3 8181a49) and AntHocNet
+#     (its v2.7.0 release commit 3a01ac8, #113) are unchanged. The image is
+#     this plan's; the three dependencies are benchmark-cell.yml's at `ref`.
+#
+# What stays as anchor-confirm-349 recorded it against the pilots:
+#   repo choice: this run evaluates the current source (73e93ee) on the
+#   shared 3.49 pins; it does not byte-confirm the 61042abd pilots, and does
+#   not meet the cross-image rule's "same source_sha". Re-running 61042abd is
+#   impossible: it predates #212 and does not build against the current
+#   swarm-core / swarm-adapter-ns3 pins (swarm-adapter-ns3 without core/ since
+#   swarm-routing/swarm-adapter-ns3#258, as smoke.yaml records for commits
+#   before #212), and the maintainer's decision of 2026-12-08
+#   (swarm-routing/.github#1197) moved every campaign to those pins. Between
+#   61042abd and 828d66c, #282 changed a default the run uses (DeterministicMath
+#   on; the A/B of #279, det-math-ab.yaml); anchor-confirm-349 lists every
+#   commit. The 3.48 pilot cells at 61042abd stay the record of the 2026-11-14
+#   verdict; "confirmed" below means the current source reproduces the
+#   verdict's reading on 3.49, not that the pilots' numbers were reproduced.
+#
+# The decision rule, as the cross-image rule reads it: 3.48 and 3.49 are
+# different ns-3 releases, so no number of this run is compared with a pilot's
+# number; thresholds A and B are read on this run's own 20-seed means
+# (`bench_parse.py --all`, per cell), and HOPNET - AntHocNet paired by seed
+# (`ns3-campaign verdicts`, the paired 95 % CI per cell) is reported.
+#   - The verdict is confirmed on 3.49 when A is not met in either s = 1 cell
+#     (pilot-s1 and pilot-s1-area300, each read alone, as the verdict read
+#     pilot-3 and pilot-3-area300). With B met in both, the reading stays
+#     "No-go (reconstruction)"; with B missed in a cell, that cell reads
+#     "No-go (scenario)" and the verdict records the changed reason.
+#   - The verdict is not confirmed when A is met in either s = 1 cell. Then
+#     the maintainer decides on #5 whether the anchor (>= 20 seeds, the full
+#     sweep) is pre-registered; the 3.48 verdict keeps its record either way.
+#   - The reading goes into docs/anchor-verdict.md as a dated addendum and on
+#     #5, its numbers from the scripts, none typed.
+#
+# `freeze: true`: every cell runs benchmark-cell.yml as it is at `ref` (the
+# tag campaign/anchor-confirm-349b). An agent session cannot create the tag:
+# dispatch .github/workflows/campaign-tag.yml first with generation
+# anchor-confirm-349b and this `ref`; the first `dispatch` adopts the tag.
+#
+#   pip install pyyaml; export NS3_CAMPAIGN_DISPATCHER=rest NS3_TOOL_REPO=swarm-routing/sim-tools
+#   P=tools/bench/campaigns/anchor-confirm-349b.yaml
+#   C="python3 ../sim-tools/python/ns3_tool/campaign.py"
+#   $C plan $P                                      # 60 jobs; dispatches nothing
+#   $C dispatch $P --cap 4
+#   $C status $P --brief
+#   $C collect $P --out .campaign/anchor-confirm-349b/cells
+#   $C verdicts $P --dir .campaign/anchor-confirm-349b/cells    # hopnet - anthocnet per cell
+#   python3 ../sim-tools/python/ns3_tool/bench_parse.py --all .campaign/anchor-confirm-349b/cells/pilot-s1-anchor-confirm-349b.txt
+generation: anchor-confirm-349b
+ref: 73e93eeb35cc29fcda654177fe15100dfde4dddc
+freeze: true
+repo: swarm-routing/HOPNET
+source_sha: 73e93eeb35cc29fcda654177fe15100dfde4dddc
+workflow: benchmark-cell.yml
+program: routing-compare
+# ns3-dev 3.49-optimized (3217557), the org's shared benchmark image (#303;
+# ns3-image.lock's IMAGE_OPTIMIZED_DIGEST on swarm-routing/.github main).
+image: ghcr.io/swarm-routing/ns3-dev@sha256:3217557e1c56a2a3b951a9d98fbda84fd406b8d7cf1215de9436c69410d326ad
+cap: 4
+control: pilot
+reference: anthocnet
+
+arms:
+  pilot: ""
+
+x-field: &field "--scenario=paper --time=900 --speed=20 --pause=30 --range=300 --flows=20 --propagation=range --mobility=rwp --transport=udp --diag --runs=1 --protocols=hopnet,anthocnet"
+x-seeds: &seeds [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
+cells:
+  # s = 1: 50 nodes, 1500 m x 500 m (pilot-3's pilot-s1)
+  pilot-s1: {workflow: benchmark-cell.yml, inputs: {harness: routing-compare, args: *field, extraArgs: "--nNodes=50 --areaX=1500 --areaY=500"}, blocks: *seeds}
+  # s = 2: 200 nodes, 3000 m x 1000 m (pilot-3's pilot-s2)
+  pilot-s2: {workflow: benchmark-cell.yml, inputs: {harness: routing-compare, args: *field, extraArgs: "--nNodes=200 --areaX=3000 --areaY=1000"}, blocks: *seeds}
+  # s = 1: 50 nodes, 1500 m x 300 m (pilot-3-area300's pilot-s1)
+  pilot-s1-area300: {workflow: benchmark-cell.yml, inputs: {harness: routing-compare, args: *field, extraArgs: "--nNodes=50 --areaX=1500 --areaY=300"}, blocks: *seeds}
+
+jobs:
+  - {arms: [pilot], cells: "*"}
