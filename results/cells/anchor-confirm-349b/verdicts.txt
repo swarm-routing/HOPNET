@@ -1,0 +1,10 @@
+pilot	pilot-s1	hopnet - anthocnet	paired 95% CI (n=20): dPDR -5.61 [-6.18,-5.03]pp p=9.52e-05  d_d99 +1692.00 [+1611.50,+1750.45]ms p=9.56e-05  d_NRL +35.52 [+34.73,+36.32] p=1.91e-06 -> PAIRED-WORSE
+pilot	pilot-s2	hopnet - anthocnet	paired 95% CI (n=20): dPDR -52.27 [-54.87,-49.68]pp p=1.91e-06  d_d99 +1224.50 [+1141.10,+1320.45]ms p=1.91e-06  d_NRL +1243.12 [+1148.63,+1337.62] p=1.91e-06 -> PAIRED-WORSE
+pilot	pilot-s1-area300	hopnet - anthocnet	paired 95% CI (n=20): dPDR -5.58 [-6.19,-4.97]pp p=9.54e-05  d_d99 +1679.25 [+1592.40,+1737.75]ms p=9.56e-05  d_NRL +35.04 [+34.31,+35.76] p=1.91e-06 -> PAIRED-WORSE
+cost	arm	cell	protocol	n	cpu_s/sim_s median [min..max]	events/s median [min..max]	(##PERF##: descriptive, unpaired, noisy; never a verdict or a gate)
+cost	pilot	pilot-s1	hopnet	20	0.2285 [0.1633..0.4168]	7.719e+05 [5.23e+05..1.185e+06]
+cost	pilot	pilot-s1	anthocnet	20	0.07079 [0.04742..0.1152]	7.102e+05 [5.079e+05..1.165e+06]
+cost	pilot	pilot-s2	hopnet	20	4.219 [3.333..6.358]	8.517e+05 [5.714e+05..1.11e+06]
+cost	pilot	pilot-s2	anthocnet	20	1.323 [0.7362..2.081]	8.266e+05 [5.586e+05..9.784e+05]
+cost	pilot	pilot-s1-area300	hopnet	20	0.2008 [0.1419..0.3663]	9.176e+05 [4.578e+05..1.16e+06]
+cost	pilot	pilot-s1-area300	anthocnet	20	0.07258 [0.05166..0.1265]	8.585e+05 [4.173e+05..1.087e+06]

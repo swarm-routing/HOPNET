@@ -20,7 +20,15 @@ Under its point 3 this verdict keeps its record as run, and it needs one
 confirmation run on the shared pins, under the cross-image rule of
 swarm-routing/AntHocNet `docs/benchmarks/methodology.md`, before it counts as
 a release result. That run is
-[#302](https://github.com/swarm-routing/HOPNET/issues/302); it has not run.
+[#302](https://github.com/swarm-routing/HOPNET/issues/302).
+
+**Status, 2026-12-22: confirmed on the shared ns-3.49 pins.** The
+confirmation run `anchor-confirm-349b` (20 paired seeds) read
+"No-go (reconstruction)" in both s = 1 cells: A not met, B met. By its
+pre-registered rule the verdict is confirmed on 3.49 for the current source
+(`73e93ee`). It is not a byte confirmation of the 3.48 pilots, which ran
+another source and image. See
+[Confirmation on the shared ns-3.49 pins](#confirmation-on-the-shared-ns-349-pins-2026-12-22).
 
 The pilot pre-registrations, results and decisions are in the
 [#5](https://github.com/swarm-routing/HOPNET/issues/5) thread, linked below.
@@ -190,6 +198,84 @@ infeasible:
 The maintainer's remark of 2026-11-13 is part of the record: these protocols
 "were made for very specific cases and maybe our scenarios are not the strong
 scenario for them."
+
+## Confirmation on the shared ns-3.49 pins (2026-12-22)
+
+This addendum is #302's confirmation run. It records the run's own reading;
+the 3.48 record above is unchanged.
+
+**The plan.**
+[`anchor-confirm-349b.yaml`](../tools/bench/campaigns/anchor-confirm-349b.yaml)
+was merged in #340 before its first dispatch. It re-registers
+`anchor-confirm-349` (#308), whose frozen tag could not be created
+(campaign-tag.yml run 49829315582, HTTP 403). It keeps the last pilot
+round's design:
+
+- the three cells: `pilot-s1` (s = 1, 1500 m × 500 m), `pilot-s1-area300`
+  (s = 1, 1500 m × 300 m) and `pilot-s2` (s = 2, 3000 m × 1000 m, 200 nodes);
+- the same field flags, both arms in one invocation per seed;
+- thresholds A and B and the go/no-go table.
+
+It differs in four ways:
+
+- seeds 1-20 instead of 1-5;
+- HOPNET at `main`'s `73e93ee` instead of `61042abd`;
+- ns3-dev 3.49-optimized at `sha256:3217557e…` (swarm-routing/.github's
+  `ns3-image.lock`);
+- routing-bench at sim-tools `c0b3238` and AntHocNet at its v2.7.0 release
+  commit `3a01ac8`, the shared pins of `benchmark-cell.yml`.
+
+`61042abd` does not build on those pins, so this run evaluates the current
+source. Of the commits that changed `core/` or `ns3/` between `61042abd`
+and `73e93ee`, the plans name one that moves a default the run uses: #282,
+DeterministicMath on. The commits after `828d66c` (#310, #311, #312) ship
+default-off. `anchor-confirm-349.yaml` and `anchor-confirm-349b.yaml` list
+the commits.
+
+**Provenance.** The 60 cells ran from 2026-12-20 to 2026-12-22 at the tag
+`campaign/anchor-confirm-349b` (`73e93ee`). Every `##PROV##` line names the
+plan's image digest and the dependency commits swarm-adapter-ns3
+`8181a49`, sim-tools `c0b3238` and AntHocNet `3a01ac8`. The cells, run ids
+and verdicts are in
+[`results/cells/anchor-confirm-349b/`](../results/cells/anchor-confirm-349b/).
+
+**Per arm.** Each value is the 20-seed mean ± 95 % CI half-width
+(`bench_parse.py --all`, sim-tools `ee9e664`):
+
+| Cell | HOPNET PDR (A ≥ 92 %) | AntHocNet PDR (B ≥ 91 %) | HOPNET NRL | AntHocNet NRL | Read |
+|---|---|---|---|---|---|
+| `pilot-s1`, s = 1 | **91.91 ± 0.63** | 97.52 ± 0.26 | 45.15 ± 0.90 | 9.63 ± 0.32 | No-go (reconstruction) |
+| `pilot-s1-area300`, s = 1 | **91.55 ± 0.57** | 97.14 ± 0.19 | 44.94 ± 0.78 | 9.90 ± 0.26 | No-go (reconstruction) |
+| `pilot-s2`, s = 2 | 23.70 ± 1.65 | 75.97 ± 3.11 | 1405.61 ± 102.92 | 162.49 ± 18.56 | reported, not decisive |
+
+**Paired.** HOPNET − AntHocNet by seed (`ns3-campaign verdicts`, n = 20,
+`PAIRED-WORSE` in every cell):
+
+| Cell | dPDR | d(99th-percentile delay) | dNRL |
+|---|---|---|---|
+| `pilot-s1`, s = 1 | −5.61 pp [−6.18, −5.03] | +1692.00 ms [+1611.50, +1750.45] | +35.52 [+34.73, +36.32] |
+| `pilot-s1-area300`, s = 1 | −5.58 pp [−6.19, −4.97] | +1679.25 ms [+1592.40, +1737.75] | +35.04 [+34.31, +35.76] |
+| `pilot-s2`, s = 2 | −52.27 pp [−54.87, −49.68] | +1224.50 ms [+1141.10, +1320.45] | +1243.12 [+1148.63, +1337.62] |
+
+**The reading, by the plan's rule:**
+
+- **A is not met in either s = 1 cell, and B is met in both**, so each reads
+  "No-go (reconstruction)". The verdict is confirmed on 3.49, with its
+  reason unchanged.
+- **`pilot-s1` misses A narrowly.** Its mean is 91.91 %, and its 95 % CI
+  (± 0.63) includes 92 %. The pre-registered rule reads the mean, not the
+  interval, so the cell reads as a miss.
+- **The comparison still runs the wrong way.** Paired by seed, HOPNET is
+  below AntHocNet in every cell, and the gap grows with scale. The thesis
+  reports HOPNET above AntHocNet, by a lead that grows with scale.
+
+**What this run does not show.** 3.48 and 3.49 are different ns-3 releases,
+and this run used another HOPNET source. The cross-image rule therefore
+compares none of its numbers with a pilot's. This is not a byte confirmation
+of the `61042abd` pilots: the pilots' numbers stay the record of the
+2026-11-14 verdict, and this run's numbers stand on their own. "Confirmed"
+means that the current source, on the shared pins, gives the verdict's
+reading again.
 
 ## What follows
 
