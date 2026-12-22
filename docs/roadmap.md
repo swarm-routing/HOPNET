@@ -91,7 +91,10 @@ observer adoption (#40), and `ns3-campaign`, which the pipeline needs
 (swarm-routing/ns3-tools#81, closed). The anchor gave its verdict on
 2026-11-14: three pre-registered pilot rounds missed threshold A, so it is a
 written infeasibility verdict ([`anchor-verdict.md`](anchor-verdict.md),
-#126) and the anchor campaign itself was not run. The benchmark pipeline
+#126) and the anchor campaign itself was not run. Its confirmation on the
+shared ns-3.49 pins (#302, `anchor-confirm-349b`, 20 paired seeds, read
+2026-12-22) gave the same reading, "No-go (reconstruction)", so the verdict
+stands on 3.49. The benchmark pipeline
 (#28) closed on 2026-11-24, when its first change-test smoke
 (`smoke-47db292`, `tools/bench/campaigns/smoke.yaml`) ran through
 `ns3-campaign` and the scripts read it. Nothing blocks v0.2.0; the release
