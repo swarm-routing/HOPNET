@@ -1,0 +1,46 @@
+# The redundant-backward-ant A/B (#306): HOPNET at its defaults (arm `base`)
+# against FloodJitter 0.1 s with SkipRedundantBackward (arm `skip`; fidelity
+# "Flood jitter" and "Skipped backward ants", #349), at one source_sha, the
+# smoke's two families, 20 paired seeds each. Pre-registered, not dispatched:
+# no default moves on this plan. It reports the paired 95 % CI of `skip` minus
+# `base` per cell; whether the defaults move is the maintainer's decision on
+# those verdicts.
+#
+# Seeds 21 to 40, not the smoke's 1 to 20: the 0.1 s and the two rules were
+# picked on seed 1 and piloted on seeds 2 to 6 (#349), so the A/B runs on
+# seeds no choice was made on.
+#
+# What counts as a cure for #306, fixed here before the run: in both cells
+# dNRL's 95 % CI does not lie above zero (no added load) and neither cell reads
+# PAIRED-WORSE. Anything else, and the switches stay off.
+#
+# Before dispatch, add `source_sha:` = the merge commit of #349, read from that
+# PR (a commit with the attribute; `main` before it has none, and the `skip`
+# arm would stop on an unknown attribute). Then:
+#
+#   pip install pyyaml
+#   P=tools/bench/campaigns/skip-backward-ab.yaml
+#   C="python3 ../ns3-tools/python/ns3_tool/campaign.py"   # or `ns3-campaign`
+#   $C plan $P; $C dispatch $P --cap 4; $C status $P --brief
+#   $C collect $P --out .campaign/skip-backward-ab/cells
+#   $C verdicts $P --dir .campaign/skip-backward-ab/cells
+generation: skip-backward-ab
+ref: main
+repo: swarm-routing/HOPNET
+workflow: benchmark-cell.yml
+program: routing-compare
+cap: 4
+control: base
+# The smoke's image (ns3-image.lock's IMAGE_OPTIMIZED_DIGEST), as flood-jitter-ab ran on.
+image: ghcr.io/swarm-routing/ns3-dev@sha256:b3a5a52339d641a96cd595fad1198a5eab089922a176c2563813c7e40a3959ef
+
+arms:
+  base: ""
+  skip: "--ns3::hopnet::RoutingProtocol::FloodJitter=0.1 --ns3::hopnet::RoutingProtocol::SkipRedundantBackward=true"
+
+cells:
+  grid-rwp: {workflow: benchmark-cell.yml, inputs: {harness: routing-compare, args: "--scenario=paper --nNodes=50 --time=300 --areaX=1500 --areaY=300 --speed=20 --pause=30 --range=300 --propagation=range --mobility=rwp --transport=udp --diag --runs=10 --protocols=hopnet"}, blocks: [21, 31]}
+  static-mesh: {workflow: benchmark-cell.yml, inputs: {harness: routing-compare, args: "--scenario=paper --nNodes=50 --time=300 --areaX=1500 --areaY=300 --speed=20 --pause=300 --range=300 --propagation=range --mobility=rwp --transport=udp --diag --runs=10 --protocols=hopnet"}, blocks: [21, 31]}
+
+jobs:
+  - {arms: [base, skip], cells: "*"}
