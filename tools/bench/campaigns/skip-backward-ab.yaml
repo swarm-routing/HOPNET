@@ -14,9 +14,10 @@
 # dNRL's 95 % CI does not lie above zero (no added load) and neither cell reads
 # PAIRED-WORSE. Anything else, and the switches stay off.
 #
-# Before dispatch, add `source_sha:` = the merge commit of #349, read from that
-# PR (a commit with the attribute; `main` before it has none, and the `skip`
-# arm would stop on an unknown attribute). Then:
+# source_sha is baaa4bb, the merge commit of #349, which adds
+# SkipRedundantBackward. The three dependencies are benchmark-cell.yml's at
+# `ref`: do not merge a change to them while this runs. To run it, once the
+# maintainer approves:
 #
 #   pip install pyyaml
 #   P=tools/bench/campaigns/skip-backward-ab.yaml
@@ -26,6 +27,7 @@
 #   $C verdicts $P --dir .campaign/skip-backward-ab/cells
 generation: skip-backward-ab
 ref: main
+source_sha: baaa4bb9effcd9aeaf275139b96a568310eb0e1b
 repo: swarm-routing/HOPNET
 workflow: benchmark-cell.yml
 program: routing-compare
