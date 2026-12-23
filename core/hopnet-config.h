@@ -148,6 +148,20 @@ struct Config {
     /// once (off, the default; no draw is made).
     Time floodJitter = 0.0;
 
+    /// Skip an internal backward ant whose source already has the path (#306).
+    /// The node D where an ant from S ends its hop budget does not answer it
+    /// when, within the last internalAntPeriod, D heard a neighbour r
+    /// re-broadcast D's own internal forward ant, and S is r's neighbour (D's
+    /// IntraRT cell (r, S) has at most 2 hops): that re-broadcast was in S's
+    /// range too, and gives S its cell (r, D) by eq. 4.1. The backward ant
+    /// also refreshed D's direct cell at the relays, so with the switch on
+    /// eq. 4.2 spares the direct cell: a copy of an ant relayed by another
+    /// neighbour does not evaporate the cell (n, n) of its source n. Meant to
+    /// run with floodJitter, which lets the re-broadcasts be heard. Fidelity
+    /// "Skipped backward ants": repo choice, [W07] p. 26 answers every ant.
+    /// false = every ant answered (off, the default).
+    bool skipRedundantBackward = false;
+
     /// Inter-zone data (a packet with a route) that finds no neighbour with
     /// pheromone toward its next Path node is handled as a data transmission
     /// that failed with no other neighbour (#5 (e)): at the source its record

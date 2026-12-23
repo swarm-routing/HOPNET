@@ -22,7 +22,7 @@ bool positiveFinite(double v) {
 IntraZone::IntraZone(const Config& config, NodeAddress self, const IClock& clock,
                      const ILinkState& link, IRng& rng, swarm::core::IRouterObserver* observer)
     : config_(config), self_(self), clock_(clock), link_(link), rng_(rng),
-      table_(config.intraRtCapacity, config.evaporation, observer),
+      table_(config.intraRtCapacity, config.evaporation, observer, config.skipRedundantBackward),
       forwarded_(config.historyCapacity), observer_(observer) {}
 
 Decision IntraZone::onInternalAntTimer() {
@@ -63,6 +63,11 @@ Decision IntraZone::onReceive(const Ant& ant, NodeAddress from) {
 }
 
 Decision IntraZone::onInternalForward(const Ant& ant, NodeAddress from) {
+    if (config_.skipRedundantBackward && ant.source == self_ && ant.seq <= seq_ &&
+        ant.path.size() == 2 && ant.path.hops().front().node == self_ &&
+        ant.path.back().node == from && table_.hasNeighbour(from)) {
+        relayedOwn_[from] = clock_.now();  // a neighbour re-broadcasts this node's ant
+    }
     // A copy that already passed here (the source included) is a loop, and a
     // malformed ant would deposit nonsense: both are dropped untouched. A hop
     // budget above the zone radius ([W07] p. 25) would let one ant flood past
@@ -87,6 +92,7 @@ Decision IntraZone::onInternalForward(const Ant& ant, NodeAddress from) {
         if (!next.path.push(self_, next.time)) return Decision::drop();  // Path cap
         return Decision::broadcast(next);
     }
+    if (config_.skipRedundantBackward && backwardRedundant(ant.source)) return Decision::none();
     // The hop budget ends here: the first copy becomes the internal backward
     // ant, back along Path to its source ([W07] p. 26).
     Ant back{.type = AntType::Backward,
@@ -97,6 +103,16 @@ Decision IntraZone::onInternalForward(const Ant& ant, NodeAddress from) {
              .time = ant.time,  // T(S, D)
              .path = ant.path};
     return Decision::unicast(from, back);
+}
+
+bool IntraZone::backwardRedundant(NodeAddress source) const {
+    const Time now = clock_.now();
+    for (const auto& [relay, at] : relayedOwn_) {
+        if (now - at > config_.internalAntPeriod) continue;
+        const auto cell = table_.cell(source, relay);
+        if (cell && cell->hops <= 2) return true;  // `source` is a neighbour of `relay`
+    }
+    return false;
 }
 
 Decision IntraZone::onInternalBackward(const Ant& ant, NodeAddress from) {
@@ -132,6 +148,7 @@ void IntraZone::heard(NodeAddress neighbour) {
 void IntraZone::onLinkFailure(NodeAddress neighbour) {
     table_.removeNeighbour(neighbour);
     lastHeard_.erase(neighbour);
+    relayedOwn_.erase(neighbour);
     reportState();
 }
 
@@ -150,6 +167,7 @@ void IntraZone::purgeStaleNeighbours() {
     if (table_.removeStale(now, config_.neighbourTimeout()) > 0) {
         std::erase_if(lastHeard_, [&](const auto& kv) { return !table_.hasNeighbour(kv.first); });
     }
+    std::erase_if(relayedOwn_, [&](const auto& kv) { return !table_.hasNeighbour(kv.first); });
     reportState();
 }
 

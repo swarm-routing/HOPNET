@@ -120,6 +120,9 @@ void TestDataWire(Checker& c);
 void TestResumeOnZoneRoute(Checker& c);
 void TestBordercastDiamond(Checker& c);
 void TestFloodJitter(Checker& c);
+void TestFloodCollision(Checker& c);
+void TestSkipRedundantBackward(Checker& c);
+void TestSpareDirectCell(Checker& c);
 void TestInterZoneDeterminism(Checker& c);
 void TestRepairSuccess(Checker& c);
 void TestRepairFailure(Checker& c);
@@ -159,6 +162,9 @@ inline const std::vector<NamedTest>& AllTests() {
         {"bordercast-skip-best-neighbour", TestBordercastSkipByBestNeighbour},
         {"bordercast-diamond", TestBordercastDiamond},
         {"flood-jitter", TestFloodJitter},
+        {"flood-collision", TestFloodCollision},
+        {"skip-redundant-backward", TestSkipRedundantBackward},
+        {"spare-direct-cell", TestSpareDirectCell},
         {"query-detection", TestQueryDetection},
         {"query-overhearing", TestQueryOverhearing},
         {"query-delay", TestQueryDelay},
