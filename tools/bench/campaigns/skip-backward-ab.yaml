@@ -22,7 +22,9 @@
 #   pip install pyyaml
 #   P=tools/bench/campaigns/skip-backward-ab.yaml
 #   C="python3 ../ns3-tools/python/ns3_tool/campaign.py"   # or `ns3-campaign`
-#   $C plan $P; $C dispatch $P --cap 4; $C status $P --brief
+#   $C plan $P                    # 8 jobs; dispatches nothing
+#   $C dispatch $P --cap 4        # re-run until all 8 labels are logged
+#   $C status $P --brief          # every 15 min or so, until all are complete
 #   $C collect $P --out .campaign/skip-backward-ab/cells
 #   $C verdicts $P --dir .campaign/skip-backward-ab/cells
 generation: skip-backward-ab
