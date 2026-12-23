@@ -191,6 +191,7 @@ private:
     bool m_resumeOnZoneRoute;
     bool m_purgeHeldOnExpiry;
     double m_floodJitter;
+    bool m_skipRedundantBackward;
     TracedCallback<uint8_t, bool> m_antTx;
     TracedCallback<uint8_t> m_antOverheard;
 };

@@ -55,7 +55,8 @@ public:
 
     /// An ant received from neighbour `from`. Internal forward ants: eq. 4.1
     /// into cell (from, source), the first copy of (source, seq) re-broadcast
-    /// while Hops is left, else turned into a backward ant. Backward ants:
+    /// while Hops is left, else turned into a backward ant (or, with
+    /// Config::skipRedundantBackward, answered by nothing). Backward ants:
     /// eq. 4.3 into cell (from, source), then on along Path. Other types are
     /// the inter-zone half's (InterZone::onReceive, which calls this): Drop.
     /// Only the ants this half handles are reported to the observer.
@@ -112,6 +113,10 @@ public:
 
 private:
     Decision onInternalForward(const Ant& ant, NodeAddress from);
+    /// Whether the source of a forward ant ending here already has this node's
+    /// column by a re-broadcast of this node's own ant
+    /// (Config::skipRedundantBackward).
+    bool backwardRedundant(NodeAddress source) const;
     Decision onInternalBackward(const Ant& ant, NodeAddress from);
 
     Config config_;
@@ -122,6 +127,10 @@ private:
     IntraZoneTable table_;
     swarm::core::DedupHistory forwarded_;    // first copies of internal forward ants
     std::map<NodeAddress, Time> lastHeard_;  // rows only, so bounded by the table
+    /// When each neighbour was last heard re-broadcasting this node's own
+    /// internal forward ant (Config::skipRedundantBackward; empty when off).
+    /// Rows only, so bounded by the table.
+    std::map<NodeAddress, Time> relayedOwn_;
     std::uint32_t seq_ = 0;
     swarm::core::IRouterObserver* observer_;
     const InterZoneTable* interTable_ = nullptr;

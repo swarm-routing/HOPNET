@@ -190,6 +190,14 @@ TypeId RoutingProtocol::GetTypeId() {
                           DoubleValue(kDefaults.floodJitter),
                           MakeDoubleAccessor(&RoutingProtocol::m_floodJitter),
                           MakeDoubleChecker<double>(0.0))
+            .AddAttribute("SkipRedundantBackward",
+                          "A node does not answer an internal forward ant whose source already "
+                          "has it by a re-broadcast of its own ant, and eq. 4.2 spares a "
+                          "neighbour's direct cell (#306; fidelity \"Skipped backward ants\"). "
+                          "Meant to run with FloodJitter; false = every ant is answered.",
+                          BooleanValue(kDefaults.skipRedundantBackward),
+                          MakeBooleanAccessor(&RoutingProtocol::m_skipRedundantBackward),
+                          MakeBooleanChecker())
             .AddTraceSource("AntTx", "An ant this node sent (core::AntType byte, broadcast).",
                             MakeTraceSourceAccessor(&RoutingProtocol::m_antTx),
                             "ns3::hopnet::RoutingProtocol::AntTxCallback")
@@ -223,7 +231,8 @@ RoutingProtocol::RoutingProtocol()
       m_queryProcessingDelay(kDefaults.queryProcessingDelay),
       m_noPheromoneIsLinkFailure(kDefaults.noPheromoneIsLinkFailure),
       m_resumeOnZoneRoute(kDefaults.resumeOnZoneRoute),
-      m_purgeHeldOnExpiry(kDefaults.purgeHeldOnExpiry), m_floodJitter(kDefaults.floodJitter) {}
+      m_purgeHeldOnExpiry(kDefaults.purgeHeldOnExpiry), m_floodJitter(kDefaults.floodJitter),
+      m_skipRedundantBackward(kDefaults.skipRedundantBackward) {}
 
 core::Config RoutingProtocol::CoreConfig() const {
     // The checkers hold the inclusive bounds; what a checker cannot say (a
@@ -261,6 +270,7 @@ core::Config RoutingProtocol::CoreConfig() const {
     c.resumeOnZoneRoute = m_resumeOnZoneRoute;
     c.purgeHeldOnExpiry = m_purgeHeldOnExpiry;
     c.floodJitter = m_floodJitter;
+    c.skipRedundantBackward = m_skipRedundantBackward;
     return c;
 }
 

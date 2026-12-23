@@ -508,6 +508,7 @@ private:
             {"NoPheromoneIsLinkFailure", c.noPheromoneIsLinkFailure},
             {"ResumeOnZoneRoute", c.resumeOnZoneRoute},
             {"PurgeHeldOnExpiry", c.purgeHeldOnExpiry},
+            {"SkipRedundantBackward", c.skipRedundantBackward},
         };
         for (const auto& [name, want] : booleans)
             NS_TEST_EXPECT_MSG_EQ(boolean(name), want, name);
@@ -1408,7 +1409,8 @@ private:
 /// collide at node 5 (at node 2), every period, so node 5 never enters node
 /// 2's zone and the discovery dies at node 2 (FloodJitter 0, the default,
 /// asserted as it is). With FloodJitter the copies part, and the discovery
-/// from 0 reaches 6.
+/// from 0 reaches 6. With SkipRedundantBackward beside it the discovery still
+/// does, on fewer ants.
 class DiamondDiscoveryTestCase : public TestCase {
 public:
     DiamondDiscoveryTestCase()
@@ -1416,7 +1418,16 @@ public:
 
 private:
     void DoRun() override {
-        for (const double jitter : {0.0, 0.01}) {
+        const auto ants = [](const FieldRun& r, int kind) {
+            uint64_t sum = 0;
+            for (uint32_t i = 0; i < 7; ++i)
+                sum += Count(r.antTx, i, kind);
+            return sum;
+        };
+        const std::vector<std::pair<double, bool>> arms = {
+            {0.0, false}, {0.01, false}, {0.1, false}, {0.1, true}};
+        uint64_t answered = 0;  // backward ants with the jitter alone
+        for (const auto& [jitter, skip] : arms) {
             Field f({{0, 0, 0},
                      {200, 0, 0},
                      {400, 0, 0},
@@ -1424,7 +1435,9 @@ private:
                      {600, -100, 0},
                      {800, 0, 0},
                      {1000, 0, 0}});
-            f.With("FloodJitter", DoubleValue(jitter)).Flow(0, 6, 3.0, 0.1, 70);
+            f.With("FloodJitter", DoubleValue(jitter))
+                .With("SkipRedundantBackward", BooleanValue(skip))
+                .Flow(0, 6, 3.0, 0.1, 70);
             FieldRun r;
             HOPNET_RUN_TWICE(f, 1, 11.0, r);
             NS_TEST_ASSERT_MSG_EQ(r.sent, 70u, "packets sent");
@@ -1440,6 +1453,11 @@ private:
             NS_TEST_EXPECT_MSG_GT(Count(r.antRx, 6, kExternal), 0u, "the discovery reaches node 6");
             NS_TEST_EXPECT_MSG_GT(Count(r.antRx, 0, kBackward), 0u, "node 6 answers node 0");
             NS_TEST_EXPECT_MSG_GT(r.received, 0u, "packets reach node 6");
+            if (skip) {
+                NS_TEST_EXPECT_MSG_LT(ants(r, kBackward), answered, "fewer backward ants");
+            } else {
+                answered = ants(r, kBackward);
+            }
         }
     }
 };

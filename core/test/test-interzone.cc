@@ -984,6 +984,187 @@ void TestFloodJitter(Checker& c) {
             "the end of the hop budget answers at once");
 }
 
+namespace {
+
+/// The diamond 2-{3, 4}-5 of #306 on a radio that loses what 802.11 loses
+/// there: two re-broadcasts of one ant that leave at the same time collide at
+/// every node both reach. Only the four nodes' internal ants are played.
+class Diamond {
+public:
+    explicit Diamond(Config cfg) : rng_(3) {
+        for (NodeAddress n : {2, 3, 4, 5}) {
+            auto& node = nodes_[n];
+            node.intra = std::make_unique<IntraZone>(cfg, n, clock_, link_, rng_);
+            node.inter = std::make_unique<InterZone>(cfg, *node.intra, clock_);
+        }
+    }
+    IntraZone& intra(NodeAddress n) { return *nodes_[n].intra; }
+
+    /// One period at time `t`: the timers of 3, 4, 2 and 5 fire, each a fifth
+    /// of a period after the one before it (3's ant first, so that 2 and 5
+    /// know their neighbours).
+    void period(Time t) {
+        int slot = 0;
+        for (NodeAddress n : {3, 4, 2, 5}) {
+            clock_.set(t + 0.4 * slot++);
+            flood(n);
+        }
+    }
+    int backward = 0;  ///< internal backward ants started
+
+private:
+    struct Relay {
+        Time wait;
+        NodeAddress node;
+        Ant ant;
+    };
+    void flood(NodeAddress source) {
+        const Decision d = intra(source).onInternalAntTimer();
+        std::vector<Relay> relays;
+        for (NodeAddress to : adj_.at(source)) {
+            const Outcome o = nodes_[to].inter->onReceive(*d.message, source);
+            if (o.decisions[0].action == RouteAction::Broadcast)
+                relays.push_back({o.broadcastWait, to, *o.decisions[0].message});
+        }
+        std::sort(relays.begin(), relays.end(),
+                  [](const Relay& a, const Relay& b) { return a.wait < b.wait; });
+        for (const Relay& r : relays) {
+            const auto together = std::count_if(relays.begin(), relays.end(),
+                                                [&](const Relay& x) { return x.wait == r.wait; });
+            if (together > 1) continue;  // both relays reach every other node here
+            for (NodeAddress to : adj_.at(r.node))
+                back(r.node, to, nodes_[to].inter->onReceive(r.ant, r.node));
+        }
+    }
+    void back(NodeAddress relay, NodeAddress from, const Outcome& o) {
+        const Decision& d = o.decisions[0];
+        if (d.action != RouteAction::Unicast) return;
+        ++backward;
+        const Outcome on = nodes_[relay].inter->onReceive(*d.message, from);
+        const Decision& next = on.decisions[0];
+        if (next.action == RouteAction::Unicast)
+            nodes_[next.nextHop].inter->onReceive(*next.message, relay);
+    }
+    struct Node {
+        std::unique_ptr<IntraZone> intra;
+        std::unique_ptr<InterZone> inter;
+    };
+    const std::map<NodeAddress, std::set<NodeAddress>> adj_{
+        {2, {3, 4}}, {3, {2, 5}}, {4, {2, 5}}, {5, {3, 4}}};
+    FakeClock clock_;
+    FakeLinkState link_;
+    SeededRng rng_;
+    std::map<NodeAddress, Node> nodes_;
+};
+
+}  // namespace
+
+void TestFloodCollision(Checker& c) {
+    // #306: with no jitter the two relays' copies always collide, and node 2
+    // never learns its peripheral node 5; with it, it does, and keeps it with
+    // the redundant backward ants skipped.
+    for (const auto& [jitter, skip] :
+         std::vector<std::pair<Time, bool>>{{0.0, false}, {0.0, true}, {0.1, false}, {0.1, true}}) {
+        Config cfg;
+        cfg.floodJitter = jitter;
+        cfg.skipRedundantBackward = skip;
+        Diamond d(cfg);
+        for (int i = 0; i < 8; ++i) {
+            d.period(2.0 * i);
+            const auto want =
+                jitter > 0.0 ? std::vector<NodeAddress>{5} : std::vector<NodeAddress>{};
+            c.check(d.intra(2).table().peripheral(2) == want,
+                    jitter > 0.0 ? "jitter: 5 is node 2's peripheral node"
+                                 : "no jitter: node 2 never learns node 5");
+        }
+    }
+}
+
+void TestSkipRedundantBackward(Checker& c) {
+    // #306, Config::skipRedundantBackward on the diamond, jitter on.
+    auto run = [](bool skip) {
+        Config cfg;
+        cfg.floodJitter = 0.1;
+        cfg.skipRedundantBackward = skip;
+        Diamond d(cfg);
+        std::vector<int> perPeriod;
+        for (int i = 0; i < 6; ++i) {
+            const int before = d.backward;
+            d.period(2.0 * i);
+            perPeriod.push_back(d.backward - before);
+        }
+        return perPeriod;
+    };
+    c.check(run(false) == std::vector<int>(6, 4), "off: every ant is answered, 4 per period");
+    const auto on = run(true);
+    c.check(on[0] > 0, "on: a node not yet heard relayed answers");
+    c.check(on[1] == 0 && on[5] == 0, "on: then no ant is answered");
+
+    // The rule itself, by hand, at node 9 with neighbour 1 and source 7 behind it.
+    auto ant = [](NodeAddress source, std::uint32_t seq, std::uint16_t hops,
+                  std::initializer_list<NodeAddress> path) {
+        Ant a{.type = AntType::InternalForward,
+              .source = source,
+              .seq = seq,
+              .hops = hops,
+              .time = 0.01,
+              .path = VisitedPath(100)};
+        for (NodeAddress n : path)
+            a.path.push(n, 0.01);
+        return a;
+    };
+    Config cfg;
+    cfg.skipRedundantBackward = true;
+    FakeClock clock;
+    FakeLinkState link;
+    SeededRng rng(1);
+    IntraZone z(cfg, 9, clock, link, rng);
+    auto answers = [&](std::uint32_t seq) {
+        return z.onReceive(ant(7, seq, 1, {7, 1}), 1).action == RouteAction::Unicast;
+    };
+    z.onInternalAntTimer();
+    z.onReceive(ant(1, 1, 2, {1}), 1);
+    c.check(answers(1), "no re-broadcast of its own ant heard: it answers");
+    Ant bad = ant(9, 1, 1, {9, 1});
+    bad.target = 42;
+    z.onReceive(bad, 1);
+    bad = ant(9, 1, 3, {9, 1});  // a hop budget above the zone radius
+    z.onReceive(bad, 1);
+    bad = ant(9, 1, 1, {9, 1});
+    bad.time = 0.0;
+    z.onReceive(bad, 1);
+    c.check(answers(6), "a malformed copy of its own ant is no evidence: it answers");
+    c.check(z.onReceive(ant(9, 1, 1, {9, 1}), 1).action == RouteAction::Drop,
+            "its own ant coming back is still dropped");
+    c.check(!answers(2), "heard through 1, and 7 is 1's neighbour: skipped");
+    clock.set(cfg.internalAntPeriod);
+    c.check(!answers(3), "still skipped one period later");
+    clock.set(cfg.internalAntPeriod + 0.1);
+    c.check(answers(4), "older than a period: it answers again");
+    z.onReceive(ant(9, 1, 1, {9, 1}), 1);
+    c.check(z.onReceive(ant(8, 1, 1, {8, 2}), 2).action == RouteAction::Unicast,
+            "8 is not known to be a neighbour of 1: answered");
+    z.onLinkFailure(1);
+    c.check(answers(5), "a lost link forgets what was heard over it");
+}
+
+void TestSpareDirectCell(Checker& c) {
+    // #306: eq. 4.2 with and without the direct cell spared.
+    for (bool spare : {false, true}) {
+        IntraZoneTable t(16, 0.2, nullptr, spare);
+        t.update(5, 5, 10.0, 1, 1, 0.0);  // the direct cell
+        t.update(5, 6, 10.0, 2, 1, 0.0);  // 5 through 6
+        t.update(5, 7, 10.0, 2, 1, 0.0);  // 5 through 7
+        const double direct = spare ? 10.0 : 10.0 * 0.8 * 0.8;
+        c.check(std::abs(t.cell(5, 5)->pheromone - direct) < 1e-12,
+                spare ? "the direct cell is spared" : "off: eq. 4.2 as written");
+        c.check(std::abs(t.cell(5, 6)->pheromone - 8.0) < 1e-12, "other cells evaporate");
+        t.update(5, 5, 10.0, 1, 2, 0.0);
+        c.check(std::abs(t.cell(5, 7)->pheromone - 8.0) < 1e-12,
+                "a direct update evaporates the others");
+    }
+}
+
 void TestInterZoneDeterminism(Checker& c) {
     auto run = [](std::uint64_t seed) {
         Net net = fig41(seed);

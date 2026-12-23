@@ -61,9 +61,10 @@ public:
     /// At most `capacity` cells; `evaporation` is E of eq. 4.2. `observer`
     /// (optional, null: none) hears each cell added or removed as a route
     /// change: destination = the zone node (column), next hop = the neighbour
-    /// (row).
+    /// (row). `spareDirect`: eq. 4.2 leaves the direct cell (n, n) as it is
+    /// (Config::skipRedundantBackward).
     IntraZoneTable(std::size_t capacity, double evaporation,
-                   swarm::core::IRouterObserver* observer = nullptr);
+                   swarm::core::IRouterObserver* observer = nullptr, bool spareDirect = false);
 
     /// One ant update of cell (neighbour, column) at time `now`: unless the
     /// cell already holds `seq`, adds `deposit` to its pheromone (eq. 4.1 or
@@ -123,6 +124,7 @@ private:
     std::set<std::pair<int, NodeAddress>> byHops_;  // (fewest hops, column)
     double retain_;                                 // 1 - E
     swarm::core::IRouterObserver* observer_;
+    bool spareDirect_;
 };
 
 }  // namespace hopnet::core

@@ -8,8 +8,9 @@
 namespace hopnet::core {
 
 IntraZoneTable::IntraZoneTable(std::size_t capacity, double evaporation,
-                               swarm::core::IRouterObserver* observer)
-    : pheromone_(capacity), retain_(1.0 - evaporation), observer_(observer) {}
+                               swarm::core::IRouterObserver* observer, bool spareDirect)
+    : pheromone_(capacity), retain_(1.0 - evaporation), observer_(observer),
+      spareDirect_(spareDirect) {}
 
 bool IntraZoneTable::update(NodeAddress column, NodeAddress neighbour, double deposit, int hops,
                             std::uint32_t seq, Time now) {
@@ -34,7 +35,8 @@ bool IntraZoneTable::update(NodeAddress column, NodeAddress neighbour, double de
     // eq. 4.2, over the row itself: set() on a cell that exists keeps the
     // view valid, so the update copies nothing (#42).
     for (const auto& e : pheromone_.row(column)) {
-        if (e.neighbor != neighbour) pheromone_.set(column, e.neighbor, e.value * retain_);
+        if (e.neighbor == neighbour || (spareDirect_ && e.neighbor == column)) continue;
+        pheromone_.set(column, e.neighbor, e.value * retain_);
     }
     if (created && observer_) observer_->onRouteChanged(column, neighbour, true);
     return true;
