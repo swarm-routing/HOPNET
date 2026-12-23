@@ -1,14 +1,14 @@
 # The flood-jitter A/B (#306): HOPNET with Config::floodJitter off (the
 # default, arm `base`) against 0.01 s (arm `jitter`; fidelity "Flood jitter"),
 # at one source_sha, the smoke's two families (smoke.yaml: cells, image and
-# seeds unchanged), 20 paired seeds each. Pre-registered with the switch, not
-# dispatched: no default moves on this plan. It reports the paired 95 % CI of
-# `jitter` minus `base` per cell; whether the default moves is the
+# seeds unchanged), 20 paired seeds each. Pre-registered with the switch (#310);
+# the maintainer approved the run on 2026-12-23. No default moves on this plan:
+# it reports the paired 95 % CI of `jitter` minus `base` per cell; whether the default moves is the
 # maintainer's decision on those verdicts.
 #
-# Before dispatch, add `source_sha:` = the merge commit of the PR that adds
-# FloodJitter, read from that PR (a commit with the attribute; `main` before it
-# has none, and the `jitter` arm would stop on an unknown attribute). Then:
+# source_sha is e883180, the merge commit of #310, which adds FloodJitter, as
+# pre-registered. The three dependencies are benchmark-cell.yml's at `ref`: do
+# not merge a change to them while this runs. To run it:
 #
 #   pip install pyyaml
 #   P=tools/bench/campaigns/flood-jitter-ab.yaml
@@ -18,15 +18,16 @@
 #   $C verdicts $P --dir .campaign/flood-jitter-ab/cells
 generation: flood-jitter-ab
 ref: main
+source_sha: e8831802dc3ea405d7813884efaec0ae2dc52545
 repo: swarm-routing/HOPNET
 workflow: benchmark-cell.yml
 program: routing-compare
 cap: 4
 control: base
-# The smoke's image, moved from adf4c85 to 63dd729 before any dispatch: the
-# sim-containers 31db631 rebuild that ns3-image.lock pins since
-# swarm-routing/.github#1246 (a new plan must run the lock's digest).
-image: ghcr.io/swarm-routing/ns3-dev@sha256:63dd729d70e570d4a6f39a5a0a5b415f47f048088925e8bf523a3a902c4a214d
+# The smoke's image: ns3-image.lock's IMAGE_OPTIMIZED_DIGEST since
+# swarm-routing/.github#1312, moved from 63dd729 before any dispatch (a new
+# plan must run the lock's digest).
+image: ghcr.io/swarm-routing/ns3-dev@sha256:b3a5a52339d641a96cd595fad1198a5eab089922a176c2563813c7e40a3959ef
 
 arms:
   base: ""
