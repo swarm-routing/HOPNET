@@ -63,19 +63,20 @@ Decision IntraZone::onReceive(const Ant& ant, NodeAddress from) {
 }
 
 Decision IntraZone::onInternalForward(const Ant& ant, NodeAddress from) {
-    if (config_.skipRedundantBackward && ant.source == self_ && ant.seq <= seq_ &&
-        ant.path.size() == 2 && ant.path.hops().front().node == self_ &&
-        ant.path.back().node == from && table_.hasNeighbour(from)) {
-        relayedOwn_[from] = clock_.now();  // a neighbour re-broadcasts this node's ant
-    }
     // A copy that already passed here (the source included) is a loop, and a
     // malformed ant would deposit nonsense: both are dropped untouched. A hop
     // budget above the zone radius ([W07] p. 25) would let one ant flood past
     // the zone, so it is malformed too.
     if (ant.source == kInvalidAddress || ant.target != kInvalidAddress || ant.path.empty() ||
         ant.path.back().node != from || ant.path.hops().front().node != ant.source ||
-        ant.path.contains(self_) || ant.hops < 1 || ant.hops > config_.zoneRadius ||
-        !positiveFinite(ant.time)) {
+        ant.hops < 1 || ant.hops > config_.zoneRadius || !positiveFinite(ant.time)) {
+        return Decision::drop();
+    }
+    if (ant.path.contains(self_)) {
+        if (config_.skipRedundantBackward && ant.source == self_ && ant.seq <= seq_ &&
+            ant.path.size() == 2 && table_.hasNeighbour(from)) {
+            relayedOwn_[from] = clock_.now();  // a neighbour re-broadcasts this node's ant
+        }
         return Decision::drop();
     }
     // Eq. 4.1 at v_j = self from v_i = from: cell (from, S) gains

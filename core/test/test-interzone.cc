@@ -1125,6 +1125,15 @@ void TestSkipRedundantBackward(Checker& c) {
     z.onInternalAntTimer();
     z.onReceive(ant(1, 1, 2, {1}), 1);
     c.check(answers(1), "no re-broadcast of its own ant heard: it answers");
+    Ant bad = ant(9, 1, 1, {9, 1});
+    bad.target = 42;
+    z.onReceive(bad, 1);
+    bad = ant(9, 1, 3, {9, 1});  // a hop budget above the zone radius
+    z.onReceive(bad, 1);
+    bad = ant(9, 1, 1, {9, 1});
+    bad.time = 0.0;
+    z.onReceive(bad, 1);
+    c.check(answers(6), "a malformed copy of its own ant is no evidence: it answers");
     c.check(z.onReceive(ant(9, 1, 1, {9, 1}), 1).action == RouteAction::Drop,
             "its own ant coming back is still dropped");
     c.check(!answers(2), "heard through 1, and 7 is 1's neighbour: skipped");
