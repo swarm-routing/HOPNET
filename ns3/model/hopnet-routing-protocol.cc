@@ -284,10 +284,7 @@ void RoutingProtocol::DoInitialize() {
     m_intra =
         std::make_unique<core::IntraZone>(config, self, Clock(), LinkState(), Rng(), &Observer());
     m_inter = std::make_unique<core::InterZone>(config, *m_intra, Clock(), &Observer());
-    // The first internal ant at U[0, period) (fidelity, "First internal ant"),
-    // drawn into a named local from the seeded stream (org rule 5).
-    const double draw = Rng().uniform();
-    Timers().schedule(draw * config.internalAntPeriod, [this] { InternalAntTick(); });
+    ScheduleFirstInternalAnt();
     // Query detection by overhearing (#5 (s)): frames addressed to other
     // nodes, on every device but the loopback, as Termite's adapter does.
     if (config.queryDetection && config.queryOverhearing) {
@@ -312,17 +309,34 @@ void RoutingProtocol::DoDispose() {
 }
 
 void RoutingProtocol::DoNodeShutdown() {
-    m_purgeArmed = false;
+    ClearState();  // [W07] has no leaving control: nothing to send first
 }
 
 void RoutingProtocol::DoNodeCrash() {
-    m_purgeArmed = false;
+    ClearState();
 }
 
 void RoutingProtocol::DoNodeStart() {
-    if (!m_purgeHeldOnExpiry) return;  // the default path as before
-    PurgeWaiting();                    // what expired while down, so the timer is ahead
-    ArmPurge();
+    if (m_intra) ScheduleFirstInternalAnt();
+}
+
+void RoutingProtocol::ClearState() {
+    // The base cancels every timer right after this (GoDown), so what counts
+    // or flags a pending one starts over.
+    m_purgeArmed = false;
+    m_jitteredBroadcasts = 0;
+    std::deque<Held> held;
+    held.swap(m_waiting);
+    for (const Held& h : held)
+        DropData(h.data);
+    if (m_inter) m_inter->reset();
+}
+
+void RoutingProtocol::ScheduleFirstInternalAnt() {
+    // At U[0, period) (fidelity, "First internal ant"), drawn into a named
+    // local from the seeded stream (org rule 5).
+    const double draw = Rng().uniform();
+    Timers().schedule(draw * m_intra->config().internalAntPeriod, [this] { InternalAntTick(); });
 }
 
 uint32_t RoutingProtocol::IntraRtCells() const {
@@ -535,7 +549,8 @@ bool RoutingProtocol::RouteInput(Ptr<const Packet> p, const Ipv4Header& header,
     }
     // Control packets, broadcast (limited or subnet-directed) and multicast
     // are the base's: only unicast data carries a DataHeader.
-    if (!m_inter || !ipv4 || control || dst.IsBroadcast() || dst.IsMulticast() ||
+    // So is refusing every packet while the node is down.
+    if (!m_inter || IsDown() || !ipv4 || control || dst.IsBroadcast() || dst.IsMulticast() ||
         SubnetBroadcast(ipv4, dst)) {
         return SwarmRoutingBase::RouteInput(p, header, idev, ucb, mcb, lcb, ecb);
     }
@@ -591,7 +606,7 @@ void RoutingProtocol::Overhear(Ptr<NetDevice> /*device*/, Ptr<const Packet> fram
     // Only frames addressed to another node: the rest arrive through the
     // control socket. Only HOPNET's ants (UDP kHopnetPort both ways); the core
     // decides what an overheard ant means.
-    if (type != NetDevice::PACKET_OTHERHOST || !m_inter) return;
+    if (type != NetDevice::PACKET_OTHERHOST || !m_inter || IsDown()) return;
     Ptr<Packet> q = frame->Copy();
     Ipv4Header ip;
     if (q->GetSize() < ip.GetSerializedSize()) return;

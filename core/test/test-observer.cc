@@ -525,4 +525,73 @@ void TestObserverSilent(Checker& c) {
             "per-kind and per-action counters filled");
 }
 
+void TestNodeReset(Checker& c) {
+    // #88: InterZone::reset() is the one call that clears a node's state.
+    Recorder rec;
+    Net net = fig41(1, {}, &rec);
+    net.send(S, T);
+    net.cut(I, M);
+    net.send(S, T);  // I, the relay, starts a repair and buffers
+    const std::uint32_t acceptedFromS = net.inter(T).acceptedSeq(S);
+    c.check(net.inter(I).repairing(T) && net.inter(S).table().size() > 0 && acceptedFromS > 0,
+            "state to clear: a repair at I, a record at S, S's generation at T");
+    // A bordercast waiting at D, and its query in D's histories.
+    const Ant query{.type = AntType::ExternalForward,
+                    .source = S,
+                    .destination = T,
+                    .seq = 70,
+                    .hops = 0,
+                    .time = 0.01,
+                    .path =
+                        [] {
+                            VisitedPath p(8);
+                            p.push(S, 0.0);
+                            return p;
+                        }(),
+                    .target = D};
+    c.check(net.inter(D).onReceive(query, C).querySeq == 70, "D's bordercast waits");
+
+    for (NodeAddress v : {S, D, I, T}) {
+        const std::uint32_t seq = net.intra(v).lastSeq();
+        net.inter(v).reset();
+        c.check(net.intra(v).table().size() == 0 && net.intra(v).table().zone().empty() &&
+                    net.intra(v).table().neighbours().empty() &&
+                    net.intra(v).table().peripheral(2).empty() &&
+                    net.intra(v).table().pheromone().size() == 0,
+                "the IntraRT and its indexes are empty");
+        c.check(net.inter(v).table().size() == 0 && net.inter(v).table().bytes() == 0,
+                "the InterRT is empty");
+        c.check(net.intra(v).lastSeq() == seq, "the SeqNo counter stays");
+    }
+    c.check(!net.inter(I).repairing(T) && net.inter(I).onRepairTimeout(T).decisions.empty(),
+            "I's repair is gone");
+    c.check(net.inter(T).acceptedSeq(S) == 0, "T's accepted generations are gone");
+    c.check(net.inter(D).onQueryDelay(S, 70).decisions.empty(), "D's waiting bordercast is gone");
+    c.check(rec.balance() == tableEntries(net), "every cell and record cleared was reported");
+    c.check(!rec.states.empty() && rec.states.back() == std::pair<std::uint32_t, std::uint32_t>{},
+            "and the empty footprint");
+    const std::size_t routes = rec.routes.size();
+    net.inter(D).reset();
+    c.check(rec.routes.size() == routes, "a second reset changes nothing");
+
+    // The nodes come back: internal ants rebuild the zones.
+    net.link(I, M);
+    net.period();
+    net.period();
+    c.check(net.inter(D).onReceive(query, C).querySeq == 70,
+            "D takes the query it had seen before the reset as new");
+
+    // S alone restarts. T remembers its last generation, so its new discovery
+    // is answered only because the SeqNo counter went on ([W07] p. 27).
+    net.send(S, T);
+    const std::uint32_t before = net.inter(T).acceptedSeq(S);
+    net.inter(S).reset();
+    net.period();
+    const std::size_t delivered = net.delivered.size();
+    net.send(S, T);
+    c.check(before > 0 && net.inter(T).acceptedSeq(S) > before &&
+                net.delivered.size() == delivered + 1,
+            "S's first discovery after a restart is a new generation at T");
+}
+
 }  // namespace hopnet::core::test

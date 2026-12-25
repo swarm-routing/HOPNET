@@ -68,6 +68,12 @@ std::size_t InterZoneTable::purge(Time now) {
     });
 }
 
+void InterZoneTable::clear() {
+    for (const auto& [dest, route] : routes_)
+        forget(dest, route);
+    routes_.clear();
+}
+
 void InterZoneTable::forget(NodeAddress dest, const InterRoute& route) {
     pathNodes_ -= route.path.size();
     if (observer_) observer_->onRouteChanged(dest, route.path[1], false);

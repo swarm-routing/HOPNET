@@ -172,6 +172,14 @@ void IntraZone::purgeStaleNeighbours() {
     reportState();
 }
 
+void IntraZone::reset() {
+    table_.clear();
+    forwarded_.clear();
+    lastHeard_.clear();
+    relayedOwn_.clear();
+    reportState();
+}
+
 void IntraZone::reportState() {
     if (!observer_) return;
     const std::size_t entries = table_.size() + (interTable_ ? interTable_->size() : 0);

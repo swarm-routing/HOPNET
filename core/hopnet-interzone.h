@@ -151,6 +151,16 @@ public:
     /// Nothing when no bordercast waits for it.
     Outcome onQueryDelay(NodeAddress source, std::uint32_t seq);
 
+    /// The node went down (#88): both halves lose everything they learned (the
+    /// IntraRT, the InterRT, the histories, the discoveries, repairs and
+    /// bordercasts under way), as freshly constructed with the configuration
+    /// kept. The one thing that stays is the SeqNo counter: a (source, SeqNo)
+    /// pair identifies one ant generation ([W07] p. 25), and a counter back at
+    /// 0 would have the other nodes discard this node's new ants as old ones
+    /// (fidelity, "A node that leaves and comes back"). The adapter cancels
+    /// its timers and drops the packets it holds.
+    void reset();
+
     /// A local repair toward `dest` is running here.
     bool repairing(NodeAddress dest) const { return repairs_.count(dest) > 0; }
 
