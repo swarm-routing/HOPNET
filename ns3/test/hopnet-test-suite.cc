@@ -1270,9 +1270,9 @@ private:
 /// dropped through the error callback, none before RepairBufferTimeout, and
 /// none once it is over. A probe packet's Hold, while the held ones are past
 /// half the timeout, is the purge opportunity that must expire nothing.
-/// When "over" is (#305): PurgeHeldOnExpiry off (the default), an expired
-/// packet goes at the next Hold, Resume or internal-ant tick, so the bound is
-/// RepairBufferTimeout + InternalAntPeriod; on, at its own expiry.
+/// When "over" is (#305): PurgeHeldOnExpiry on (the default), at the packet's
+/// own expiry; off, at the next Hold, Resume or internal-ant tick, so the bound
+/// is RepairBufferTimeout + InternalAntPeriod.
 class HeldQueueBoundsTestCase : public TestCase {
 public:
     HeldQueueBoundsTestCase()
@@ -1491,7 +1491,7 @@ private:
             NS_TEST_EXPECT_MSG_GT(Count(r.decisions, 0, kQueue), 0u, "node 0 holds the first ones");
             NS_TEST_EXPECT_MSG_EQ(Count(r.antTx, 0, kExternal), 0u, "no discovery: no peripheral");
             NS_TEST_EXPECT_MSG_EQ(r.waiting[0], 0u, "nothing left waiting at node 0");
-            if (!on) {  // the defect as it stands: every held packet waits out the timeout
+            if (!on) {  // the defect: every held packet waits out the timeout
                 NS_TEST_EXPECT_MSG_EQ(r.routeErrorDrops[0], Count(r.decisions, 0, kQueue),
                                       "off: node 0 drops every packet it held");
                 NS_TEST_EXPECT_MSG_EQ(r.received + r.routeErrorDrops[0], r.sent,
