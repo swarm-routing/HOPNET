@@ -160,9 +160,8 @@ Outcome InterZone::startRepair(DataHeader& header) {
     // The wait (fidelity, "Local-repair wait"): 5 x the lost path's estimated
     // delay. Only a record of this node's own through the lost segment has
     // one, and that record goes (#5 (i)); otherwise 1 s.
-    const Time now = clock_.now();
     Time wait = config_.repairTimeout;
-    if (const InterRoute* r = table_.find(dest, now);
+    if (const InterRoute* r = table_.find(dest, clock_.now());
         r && r->path.size() >= 2 && r->path[1] == header.target) {
         if (std::isfinite(r->delay) && r->delay > 0.0) wait = config_.repairWaitFactor * r->delay;
         table_.erase(dest);
@@ -190,11 +189,12 @@ Outcome InterZone::startRepair(DataHeader& header) {
         return failed;
     }
     Repair& repair = repairs_[dest];
-    repair.deadline = now + wait;
+    repair.id = ++lastRepairId_;
     repair.lost = header.target;
     buffer(repair, header);
     out.decisions.push_back(Decision::queue(dest));
     out.repairFor = dest;
+    out.repairId = repair.id;
     out.repairWait = wait;
     return out;
 }
@@ -267,13 +267,13 @@ Decision InterZone::errorAnt(const DataHeader& header) {
     return relay(std::move(e), false);
 }
 
-Outcome InterZone::onRepairTimeout(NodeAddress dest) {
-    return observed(onRepairTimeoutInner(dest), dest, true);
+Outcome InterZone::onRepairTimeout(NodeAddress dest, std::uint64_t repairId) {
+    return observed(onRepairTimeoutInner(dest, repairId), dest, true);
 }
 
-Outcome InterZone::onRepairTimeoutInner(NodeAddress dest) {
+Outcome InterZone::onRepairTimeoutInner(NodeAddress dest, std::uint64_t repairId) {
     const auto it = repairs_.find(dest);
-    if (it == repairs_.end() || clock_.now() < it->second.deadline) return {};
+    if (it == repairs_.end() || it->second.id != repairId) return {};
     // No backward ant "after a period of time" ([W07] p. 29): every buffered
     // source gets an error ant (#5 (l)), and the buffered packets go.
     Outcome out;

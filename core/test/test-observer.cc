@@ -563,7 +563,7 @@ void TestNodeReset(Checker& c) {
                 "the InterRT is empty");
         c.check(net.intra(v).lastSeq() == seq, "the SeqNo counter stays");
     }
-    c.check(!net.inter(I).repairing(T) && net.inter(I).onRepairTimeout(T).decisions.empty(),
+    c.check(!net.inter(I).repairing(T) && net.inter(I).onRepairTimeout(T, 1).decisions.empty(),
             "I's repair is gone");
     c.check(net.inter(T).acceptedSeq(S) == 0, "T's accepted generations are gone");
     c.check(net.inter(D).onQueryDelay(S, 70).decisions.empty(), "D's waiting bordercast is gone");

@@ -1230,7 +1230,14 @@ public:
 
 private:
     void DoRun() override {
+        // The second wait is no whole number of nanoseconds: its timer is
+        // rounded down, so it fires before the wait in doubles is over (#362).
+        for (const double wait : {::hopnet::core::Config{}.repairTimeout, 1.0000000004})
+            Run(wait);
+    }
+    void Run(double repairTimeout) {
         Field f = RepairField(false);
+        f.With("RepairTimeout", DoubleValue(repairTimeout));
         FieldRun r;
         HOPNET_RUN_TWICE(f, 1, 12.0, r);
         NS_TEST_ASSERT_MSG_EQ(r.sent, 40u, "packets sent");
@@ -1243,8 +1250,7 @@ private:
         NS_TEST_ASSERT_MSG_EQ((r.firstDecision.count({1, kDiscardPending})), 1u, "and is given up");
         const int64_t wait =
             r.firstDecision.at({1, kDiscardPending}) - r.firstDecision.at({1, kQueue});
-        NS_TEST_EXPECT_MSG_EQ(wait,
-                              Seconds(::hopnet::core::Config{}.repairTimeout).GetNanoSeconds(),
+        NS_TEST_EXPECT_MSG_EQ(wait, Seconds(repairTimeout).GetNanoSeconds(),
                               "after Config::repairTimeout");
         NS_TEST_ASSERT_MSG_EQ((r.firstAntTx.count({1, kError})), 1u, "node 1 sends an error ant");
         NS_TEST_EXPECT_MSG_EQ((r.firstAntTx.at({1, kError})),

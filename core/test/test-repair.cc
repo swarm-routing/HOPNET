@@ -319,15 +319,25 @@ void TestRepairFailure(Checker& c) {
         c.check(o.querySource == kInvalidAddress && o.decisions.front().message &&
                     o.decisions.front().message->target == R,
                 "the repair's own ant leaves at once: its origin never waits (#5 (t))");
-        clock.set(0.05);
-        c.check(z.onRepairTimeout(T).decisions.empty() && z.repairing(T),
-                "an early timer does nothing");
-        clock.set(0.1);
-        const Outcome late = z.onRepairTimeout(T);
+        // A simulator rounds the timer to its resolution: it can fire just
+        // before 0.1 s, and still ends the repair (#362).
+        clock.set(std::nextafter(0.1, 0.0));
+        const Outcome late = z.onRepairTimeout(T, o.repairId);
         c.check(!z.repairing(T) && late.decisions.back().action == RouteAction::DiscardPending &&
                     late.decisions.back().nextHop == T,
                 "the wait over: the buffered packets for T are discarded");
-        c.check(z.onRepairTimeout(T).decisions.empty(), "a second timer finds nothing");
+        c.check(z.onRepairTimeout(T, o.repairId).decisions.empty(), "a second timer finds nothing");
+        // A timer left from an ended repair ends no later one, however late.
+        storeRoute(z, {M, U, T}, 5, U, 0.02);
+        DataHeader h2{
+            .source = S, .destination = T, .target = U, .travelled = 3, .route = {S, D, M, U, T}};
+        const Outcome next = z.onDataSendFailure(h2, U);
+        c.check(next.repairFor == T && next.repairId != o.repairId, "a new repair, a new id");
+        clock.set(9.0);
+        c.check(z.onRepairTimeout(T, o.repairId).decisions.empty() && z.repairing(T),
+                "the earlier repair's timer does nothing");
+        c.check(!z.onRepairTimeout(T, next.repairId).decisions.empty() && !z.repairing(T),
+                "its own ends it");
     }
     {
         // At the source the repair is its own discovery (#5 (i)): no

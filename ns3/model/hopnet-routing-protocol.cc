@@ -422,8 +422,9 @@ void RoutingProtocol::Process(const core::Outcome& o, Data* data, core::DataHead
     }
     if (o.repairFor != swarm::core::kInvalidAddress) {
         const swarm::core::NodeAddress dest = o.repairFor;
-        Timers().schedule(o.repairWait, [this, dest] {
-            if (m_inter) Process(m_inter->onRepairTimeout(dest), nullptr, nullptr);
+        const uint64_t id = o.repairId;
+        Timers().schedule(o.repairWait, [this, dest, id] {
+            if (m_inter) Process(m_inter->onRepairTimeout(dest, id), nullptr, nullptr);
         });
     }
     if (o.querySource != swarm::core::kInvalidAddress) {  // #5 (t)
