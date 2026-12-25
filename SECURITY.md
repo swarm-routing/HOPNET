@@ -11,10 +11,11 @@ code guarantees. A protocol: its wire-format decoder (org invariant 3). A
 tool: the parsers of files it reads. If nothing parses untrusted input, say
 so in one line. -->
 The two decoders of what another node sends: `core/hopnet-ant.cc` `decode` for
-an ant and `core/hopnet-data.cc` `decodeData` for the header every data packet
-carries. The ns-3 adapter reaches them through `DecodeAntPacket` (each payload
-on the control port, and each ant overheard) and `ReadDataHeader` (each data
-packet from a neighbour), both in `ns3/model/hopnet-header.cc`. They read with
+an ant and `core/hopnet-data.cc` `decodeData` for the header every unicast data
+packet carries. The ns-3 adapter reaches them through `DecodeAntPacket` (each
+payload on the control port, and each ant overheard) and `ReadDataHeader` (each
+unicast data packet from a neighbour), both in `ns3/model/hopnet-header.cc`.
+Broadcast and multicast data carry no HOPNET header. The decoders read with
 `swarm-core`'s bounds-checked little-endian readers and refuse a wrong version
 byte, an ant of unknown type, a Path or route longer than the configured cap
 (100 nodes) and a short buffer; an ant with trailing bytes is refused too (org
