@@ -1,0 +1,68 @@
+# The held-packets A/B (#304, #305): HOPNET at its defaults (arm `base`)
+# against the two switches on the source's and the repair's held data, each
+# alone and both together, at one source_sha, the smoke's two families, 20
+# paired seeds each:
+#   resume  ResumeOnZoneRoute (#304; fidelity "Held data when the destination
+#           enters the zone"): an internal ant's first route also resumes;
+#   expiry  PurgeHeldOnExpiry (#305; fidelity "Local-repair buffer"): a timer
+#           drops an expired packet, not the next Hold, Resume or ant tick;
+#   both    the two together, since both act on the adapter's one held queue.
+# Pre-registered, not dispatched: no default moves on this plan. It replaces
+# resume-zone-ab and purge-expiry-ab, pre-registered with the switches (#311,
+# #312) and never dispatched: same families and seeds, one shared `base`.
+#
+# Seeds 1 to 20, as those two plans fixed: no choice was made on these cells,
+# neither switch has a value to tune.
+#
+# The decision rule, fixed here before any run. An arm passes when, in both
+# cells, dPDR's 95 % CI does not lie below zero and dNRL's 95 % CI does not lie
+# above zero (`ns3-campaign verdicts`, arm minus `base`).
+#   - A switch is recommended to the maintainer as a default only when its own
+#     arm and `both` pass. Otherwise it stays off.
+#   - If both single arms pass and `both` does not, neither is recommended: the
+#     interaction is a finding on #304 and #305.
+#   - d_d99 is reported and decides nothing, whatever the PAIRED-* word says: a
+#     packet `resume` saves has waited up to RepairBufferTimeout (3 s), and the
+#     packet `base` drops in its place has no delay, so the tail can rise
+#     because more is delivered.
+#   - A pass is "no harm on delivery or load", not a claim of a gain; `expiry`
+#     is expected to read no difference, as an expired packet is never sent.
+# The default is the maintainer's decision all the same (swarm-routing/.github
+# CONTRIBUTING invariant 9: [W07] describes neither mechanism).
+#
+# source_sha is baaa4bb, the merge commit of #349 and the last commit to change
+# core/ or ns3/; it has both attributes. The three dependencies are
+# benchmark-cell.yml's at `ref`: do not merge a change to them while this
+# runs. To run it:
+#
+#   pip install pyyaml
+#   P=tools/bench/campaigns/held-packets-ab.yaml
+#   C="python3 ../ns3-tools/python/ns3_tool/campaign.py"   # or `ns3-campaign`
+#   $C plan $P                    # 16 jobs; dispatches nothing
+#   $C dispatch $P --cap 4        # re-run until all 16 labels are logged
+#   $C status $P --brief          # every 15 min or so, until all are complete
+#   $C collect $P --out .campaign/held-packets-ab/cells
+#   $C verdicts $P --dir .campaign/held-packets-ab/cells
+generation: held-packets-ab
+ref: main
+source_sha: baaa4bb9effcd9aeaf275139b96a568310eb0e1b
+repo: swarm-routing/HOPNET
+workflow: benchmark-cell.yml
+program: routing-compare
+cap: 4
+control: base
+# ns3-image.lock's IMAGE_OPTIMIZED_DIGEST on 2026-12-25, as smoke.yaml's.
+image: ghcr.io/swarm-routing/ns3-dev@sha256:7e67eef76fc4eb1ed8b328094661a66c833697d0a69fc2aca3e0e0ae38dafe10
+
+arms:
+  base: ""
+  resume: "--ns3::hopnet::RoutingProtocol::ResumeOnZoneRoute=true"
+  expiry: "--ns3::hopnet::RoutingProtocol::PurgeHeldOnExpiry=true"
+  both: "--ns3::hopnet::RoutingProtocol::ResumeOnZoneRoute=true --ns3::hopnet::RoutingProtocol::PurgeHeldOnExpiry=true"
+
+cells:
+  grid-rwp: {workflow: benchmark-cell.yml, inputs: {harness: routing-compare, args: "--scenario=paper --nNodes=50 --time=300 --areaX=1500 --areaY=300 --speed=20 --pause=30 --range=300 --propagation=range --mobility=rwp --transport=udp --diag --runs=10 --protocols=hopnet"}, blocks: [1, 11]}
+  static-mesh: {workflow: benchmark-cell.yml, inputs: {harness: routing-compare, args: "--scenario=paper --nNodes=50 --time=300 --areaX=1500 --areaY=300 --speed=20 --pause=300 --range=300 --propagation=range --mobility=rwp --transport=udp --diag --runs=10 --protocols=hopnet"}, blocks: [1, 11]}
+
+jobs:
+  - {arms: [base, resume, expiry, both], cells: "*"}
