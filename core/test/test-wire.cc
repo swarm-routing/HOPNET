@@ -4,7 +4,10 @@
 // The ant header codec: roundtrip, fail-closed decoding and a seeded fuzz
 // (org rule 3).
 #include "../hopnet-ant.h"
+#include "../hopnet-data.h"
 #include "hopnet-check.h"
+
+#include <algorithm>
 
 namespace hopnet::core::test {
 
@@ -92,6 +95,45 @@ void TestWireFuzz(Checker& c) {
         c.check(bytesOf(*ant) == bytes, "whatever decodes re-encodes to the same bytes");
     }
     c.check(decoded > 0, "the fuzz reaches the decoded path");
+}
+
+void TestWireWriters(Checker& c) {
+    // #86: every writer gives the bytes of the wire formats as they were
+    // before the codecs took any writer, spelled out here.
+    const std::vector<std::uint8_t> antBytes = {
+        2,    2,                                         // version, type
+        7,    0,    0,    0,    0xFD, 0xFF, 0xFF, 0xFF,  // source, destination
+        0xD4, 0xC3, 0xB2, 0xA1, 2,    0,                 // seq, hops
+        0,    0,    0,    0,    0,    0,    0xF0, 0x3F,  // time 1.0
+        4,    3,    2,    1,    0xEF, 0xBE, 2,    0,     // target, travelled, Path count
+        1,    0,    0,    0,    0,    0,    0,    0,    0, 0, 0xE0, 0x3F,   // 1 at 0.5
+        7,    0,    0,    0,    0,    0,    0,    0,    0, 0, 0xF0, 0x3F};  // 7 at 1.0
+    Ant a = sampleAnt();
+    a.time = 1.0;
+    a.path.clear();
+    a.path.push(1, 0.5);
+    a.path.push(7, 1.0);
+    c.check(bytesOf(a) == antBytes, "the ant into a vector");
+    swarm::core::FixedWireWriter<kAntFixedSize + 2 * VisitedPath::kHopWireSize> fixed;
+    encode(a, fixed);
+    c.check(fixed.ok() && std::ranges::equal(fixed.bytes(), antBytes), "into a fixed buffer");
+    c.check(wireSize(a) == antBytes.size(), "wireSize is its length");
+    swarm::core::FixedWireWriter<kAntFixedSize + VisitedPath::kHopWireSize> small;
+    encode(a, small);
+    c.check(!small.ok(), "a buffer too small says so");
+
+    const std::vector<std::uint8_t> dataBytes = {1,    1,    0, 0, 0, 9, 0, 0, 0, 5, 0, 0, 0,
+                                                 0x34, 0x12, 2, 0, 1, 0, 0, 0, 9, 0, 0, 0};
+    const DataHeader h{
+        .source = 1, .destination = 9, .target = 5, .travelled = 0x1234, .route = {1, 9}};
+    std::vector<std::uint8_t> out;
+    encode(h, out);
+    c.check(out == dataBytes, "the data header into a vector");
+    swarm::core::FixedWireWriter<kDataFixedSize + 2 * kDataNodeSize> fixedData;
+    encode(h, fixedData);
+    c.check(fixedData.ok() && std::ranges::equal(fixedData.bytes(), dataBytes),
+            "into a fixed buffer");
+    c.check(wireSize(h) == dataBytes.size(), "wireSize is its length");
 }
 
 }  // namespace hopnet::core::test

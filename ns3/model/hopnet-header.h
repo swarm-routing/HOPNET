@@ -44,7 +44,7 @@ class DataHeader : public Header {
 public:
     /// Bytes before the route: version, source, destination, target,
     /// travelled, route count (core/hopnet-data.cc).
-    static constexpr uint32_t kFixedSize = 1 + 4 + 4 + 4 + 2 + 2;
+    static constexpr uint32_t kFixedSize = core::kDataFixedSize;
 
     DataHeader() = default;
     explicit DataHeader(const core::DataHeader& h) : m_header(h), m_valid(true) {}
@@ -68,7 +68,8 @@ private:
 /// A control datagram holding `ant`.
 Ptr<Packet> MakeAntPacket(const core::Ant& ant);
 
-/// The ant a control payload holds, or nullopt (core::decode's rules).
+/// The ant a control payload holds, or nullopt (core::decode's rules). Here
+/// and in ReadDataHeader a cap above core::Config{}.maxPathLength reads as it.
 std::optional<core::Ant> DecodeAntPacket(Ptr<const Packet> p, std::size_t maxPathLength);
 
 /// The DataHeader of an IPv4 payload of `protocol` (after the UDP header for

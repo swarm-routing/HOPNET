@@ -16,6 +16,7 @@
 #define HOPNET_CORE_DATA_H
 
 #include "swarm-types.h"
+#include "swarm-wire.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -45,8 +46,31 @@ struct DataHeader {
     bool operator==(const DataHeader&) const = default;
 };
 
-/// Appends the encoded header to `out`. A route longer than the wire's u16
-/// count cannot be built by the core (it is capped at Config::maxPathLength).
+/// A header's bytes before its route nodes (the layout above), and per node.
+inline constexpr std::size_t kDataFixedSize = 1 + 4 + 4 + 4 + 2 + 2;
+inline constexpr std::size_t kDataNodeSize = 4;
+
+/// The length of `header` on the wire.
+inline std::size_t wireSize(const DataHeader& header) {
+    return kDataFixedSize + header.route.size() * kDataNodeSize;
+}
+
+/// Writes the header to any swarm-core writer, as the ant's encode(). A route
+/// longer than the wire's u16 count cannot be built by the core (it is capped
+/// at Config::maxPathLength).
+template <typename Writer>
+void encode(const DataHeader& header, swarm::core::WireFields<Writer>& w) {
+    w.version(kDataWireVersion);
+    w.i32(header.source);
+    w.i32(header.destination);
+    w.i32(header.target);
+    w.u16(header.travelled);
+    w.u16(static_cast<std::uint16_t>(header.route.size()));
+    for (NodeAddress n : header.route)
+        w.i32(n);
+}
+
+/// Appends the encoded header to `out`.
 void encode(const DataHeader& header, std::vector<std::uint8_t>& out);
 
 /// Decodes one header from untrusted bytes: nullopt on a bad version, a route

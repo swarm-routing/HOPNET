@@ -82,15 +82,7 @@ public:
     /// order they were set, and the network runs to quiet after each.
     void advance(Time t) {
         clock_.set(t);
-        while (true) {
-            const auto due = std::find_if(timers_.begin(), timers_.end(),
-                                          [t](const Timer& x) { return x.at <= t; });
-            if (due == timers_.end()) break;
-            const Timer fire = *due;
-            timers_.erase(due);
-            emit(fire.node, inter(fire.node).onRepairTimeout(fire.dest), nullptr);
-            run();
-        }
+        timers.runDue();
     }
     /// Delivers `ant` to `to` as if `from` had sent it, then runs to quiet.
     Outcome inject(NodeAddress to, const Ant& ant, NodeAddress from) {
@@ -122,6 +114,10 @@ public:
         return out;
     }
 
+    /// The repair timers, set and cancelled as the adapter does.
+    FakeTimers timers{clock_};
+    int repairTimersFired = 0;
+
 private:
     struct Node {
         Node(const Config& cfg, NodeAddress self, FakeClock& clock, FakeLinkState& link, IRng& rng,
@@ -129,10 +125,6 @@ private:
             : intra(cfg, self, clock, link, rng, observer), inter(cfg, intra, clock, observer) {}
         IntraZone intra;
         InterZone inter;
-    };
-    struct Timer {
-        Time at;
-        NodeAddress node, dest;
     };
     struct QueryTimer {
         Time at;  // deadline on queryNow_
@@ -192,8 +184,19 @@ private:
                 break;
             }
         }
-        if (o.repairFor != kInvalidAddress)
-            timers_.push_back({clock_.now() + o.repairWait, at, o.repairFor});
+        if (const auto it = repairTimers_.find({at, o.repairEnded}); it != repairTimers_.end()) {
+            timers.cancel(it->second);
+            repairTimers_.erase(it);
+        }
+        if (o.repairFor != kInvalidAddress) {
+            const NodeAddress dest = o.repairFor;
+            repairTimers_[{at, dest}] = timers.scheduleCancellable(o.repairWait, [this, at, dest] {
+                ++repairTimersFired;
+                repairTimers_.erase({at, dest});
+                emit(at, inter(at).onRepairTimeout(dest), nullptr);
+                run();
+            });
+        }
         if (o.querySource != kInvalidAddress) {
             queryWaits.emplace_back(at, o.queryWait);
             queryTimers_.push_back({queryNow_ + o.queryWait, at, o.querySource, o.querySeq});
@@ -241,7 +244,7 @@ private:
     std::map<NodeAddress, FakeLinkState> link_;
     std::map<NodeAddress, std::unique_ptr<Node>> nodes_;
     std::deque<Frame> air_;
-    std::vector<Timer> timers_;
+    std::map<std::pair<NodeAddress, NodeAddress>, swarm::core::TimerHandle> repairTimers_;
     std::vector<QueryTimer> queryTimers_;
     Time queryNow_ = 0.0;  // the query timers' own clock: deadlines, not durations, order them
 };

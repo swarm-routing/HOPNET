@@ -4,11 +4,32 @@
 
 #include "ns3/udp-header.h"
 
+#include "ns3/abort.h"
+#include "ns3/swarm-wire-buffer.h"
+
 #include <algorithm>
-#include <vector>
+#include <array>
+#include <span>
 
 namespace ns3 {
 namespace hopnet {
+
+namespace {
+
+/// The longest ant and data header there are: a Path or route at the cap the
+/// readers are given, core::Config{}'s. Both formats go through buffers of
+/// these sizes on the stack (#86).
+constexpr std::size_t kPathCap = core::Config{}.maxPathLength;
+constexpr std::size_t kMaxAntSize =
+    core::kAntFixedSize + kPathCap * core::VisitedPath::kHopWireSize;
+constexpr std::size_t kMaxDataSize = core::kDataFixedSize + kPathCap * core::kDataNodeSize;
+
+/// The route nodes a data header announces; `fixed` is its fixed part.
+uint32_t RouteCount(std::span<const uint8_t> fixed) {
+    return fixed[DataHeader::kFixedSize - 2] | (uint32_t{fixed[DataHeader::kFixedSize - 1]} << 8);
+}
+
+}  // namespace
 
 NS_OBJECT_ENSURE_REGISTERED(DataHeader);
 
@@ -25,29 +46,29 @@ TypeId DataHeader::GetInstanceTypeId() const {
 }
 
 uint32_t DataHeader::GetSerializedSize() const {
-    return m_valid ? kFixedSize + 4 * static_cast<uint32_t>(m_header.route.size()) : m_size;
+    return m_valid ? static_cast<uint32_t>(core::wireSize(m_header)) : m_size;
 }
 
 void DataHeader::Serialize(Buffer::Iterator start) const {
-    std::vector<uint8_t> bytes;
-    core::encode(m_header, bytes);
-    start.Write(bytes.data(), static_cast<uint32_t>(bytes.size()));
+    BufferWireWriter w(start);
+    core::encode(m_header, w);
 }
 
 uint32_t DataHeader::Deserialize(Buffer::Iterator start) {
-    // The fixed part, then as many route nodes as it announces (or what is left).
-    const uint32_t left = start.GetRemainingSize();
-    uint32_t n = std::min(left, kFixedSize);
-    std::vector<uint8_t> bytes(n);
-    if (n > 0) start.Read(bytes.data(), n);
+    // The fixed part, then as many route nodes as it announces (or what is
+    // left). A route over the cap is consumed, not kept: it does not decode.
+    std::array<uint8_t, kMaxDataSize> scratch;
+    const std::span<uint8_t> buf(scratch);
+    std::span<const uint8_t> bytes = ReadWireBytes(start, buf, kFixedSize);
+    auto n = static_cast<uint32_t>(bytes.size());
     if (n == kFixedSize) {
-        const uint32_t count = bytes[kFixedSize - 2] | (uint32_t{bytes[kFixedSize - 1]} << 8);
-        const uint32_t more = std::min(left - n, 4 * count);
-        bytes.resize(n + more);
-        if (more > 0) start.Read(bytes.data() + n, more);
+        const uint32_t more = std::min(start.GetRemainingSize(), 4 * RouteCount(bytes));
+        const auto kept = static_cast<uint32_t>(ReadWireBytes(start, buf.subspan(n), more).size());
+        start.Next(more - kept);
+        bytes = buf.first(n + kept);
         n += more;
     }
-    const auto h = core::decodeData(bytes, core::Config{}.maxPathLength);
+    const auto h = core::decodeData(bytes, kPathCap);
     m_valid = h.has_value();
     m_header = h.value_or(core::DataHeader{});
     m_size = n;
@@ -65,16 +86,18 @@ void DataHeader::Print(std::ostream& os) const {
 }
 
 Ptr<Packet> MakeAntPacket(const core::Ant& ant) {
-    std::vector<uint8_t> bytes;
-    core::encode(ant, bytes);
-    return Create<Packet>(bytes.data(), static_cast<uint32_t>(bytes.size()));
+    swarm::core::FixedWireWriter<kMaxAntSize> w;
+    core::encode(ant, w);
+    NS_ABORT_MSG_UNLESS(w.ok(), "hopnet: an ant's Path is over core::Config{}.maxPathLength");
+    return Create<Packet>(w.bytes().data(), static_cast<uint32_t>(w.size()));
 }
 
 std::optional<core::Ant> DecodeAntPacket(Ptr<const Packet> p, std::size_t maxPathLength) {
-    if (!p || p->GetSize() == 0) return std::nullopt;
-    std::vector<uint8_t> bytes(p->GetSize());
-    p->CopyData(bytes.data(), static_cast<uint32_t>(bytes.size()));
-    return core::decode(bytes, maxPathLength);
+    // Longer than the longest ant: no ant, and nothing is copied.
+    if (!p || p->GetSize() == 0 || p->GetSize() > kMaxAntSize) return std::nullopt;
+    std::array<uint8_t, kMaxAntSize> scratch;
+    const uint32_t size = p->CopyData(scratch.data(), p->GetSize());
+    return core::decode(std::span(scratch).first(size), std::min(maxPathLength, kPathCap));
 }
 
 namespace {
@@ -95,16 +118,14 @@ Ptr<Packet> AtDataHeader(Ptr<const Packet> p, uint8_t protocol) {
 
 std::optional<LeadingData> ReadLeading(Ptr<const Packet> p, std::size_t maxRouteLength) {
     if (!p || p->GetSize() < DataHeader::kFixedSize) return std::nullopt;
-    std::vector<uint8_t> fixed(DataHeader::kFixedSize);
-    p->CopyData(fixed.data(), DataHeader::kFixedSize);
-    const uint32_t count =
-        fixed[DataHeader::kFixedSize - 2] | (uint32_t{fixed[DataHeader::kFixedSize - 1]} << 8);
-    if (count > maxRouteLength) return std::nullopt;
+    std::array<uint8_t, kMaxDataSize> scratch;
+    p->CopyData(scratch.data(), DataHeader::kFixedSize);
+    const uint32_t count = RouteCount(scratch);
+    if (count > std::min(maxRouteLength, kPathCap)) return std::nullopt;
     const uint32_t size = DataHeader::kFixedSize + 4 * count;
     if (p->GetSize() < size) return std::nullopt;
-    std::vector<uint8_t> bytes(size);
-    p->CopyData(bytes.data(), size);
-    const auto h = core::decodeData(bytes, maxRouteLength);
+    p->CopyData(scratch.data(), size);
+    const auto h = core::decodeData(std::span(scratch).first(size), maxRouteLength);
     if (!h) return std::nullopt;
     return LeadingData{*h, size};
 }

@@ -164,6 +164,37 @@ private:
         NS_TEST_EXPECT_MSG_EQ(ns3::hopnet::ReadDataHeader(q, 0, 2).has_value(), false,
                               "a route over the cap");
 
+        // The same bytes as the core's codec, which core/test pins (#86).
+        std::vector<uint8_t> coded;
+        ::hopnet::core::encode(a, coded);
+        NS_TEST_EXPECT_MSG_EQ((Bytes(p) == coded), true, "the ant's bytes are the codec's");
+        coded.clear();
+        ::hopnet::core::encode(h, coded);
+        const std::vector<uint8_t> inPacket = Bytes(q);
+        NS_TEST_EXPECT_MSG_EQ(std::equal(coded.begin(), coded.end(), inPacket.begin()), true,
+                              "the data header's bytes are the codec's");
+
+        // At the Path cap both fit their stack buffers; one more is refused.
+        for (const std::size_t n : {kCap, kCap + 1}) {
+            auto wide = h;
+            wide.route.assign(n, 0x0A010001);
+            Ant deep = a;
+            deep.path = swarm::core::VisitedPath(n);
+            for (std::size_t i = 0; i < n; ++i)
+                deep.path.push(0x0A010001, 0.001);
+            coded.clear();
+            ::hopnet::core::encode(deep, coded);
+            const auto deepBack = ns3::hopnet::DecodeAntPacket(FromBytes(coded), n);
+            NS_TEST_EXPECT_MSG_EQ(deepBack.has_value(), n == kCap, "an ant's Path of " << n);
+            Ptr<Packet> wq = ns3::hopnet::AddDataHeader(payload, 0, wide);
+            NS_TEST_EXPECT_MSG_EQ(ns3::hopnet::ReadDataHeader(wq, 0, n).has_value(), n == kCap,
+                                  "a route of " << n);
+            ns3::hopnet::DataHeader wideBack;
+            NS_TEST_EXPECT_MSG_EQ(wq->RemoveHeader(wideBack), 17u + 4u * n,
+                                  "ns3::Header consumes it whole");
+            NS_TEST_EXPECT_MSG_EQ(wideBack.IsValid(), n == kCap, "and says whether it is valid");
+        }
+
         // UDP: the header rides right after the UDP header, so a reader of the
         // ports (the harness's control count) still sees the data port.
         Ptr<Packet> datagram = Create<Packet>(64);

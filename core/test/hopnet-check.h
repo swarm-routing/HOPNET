@@ -9,11 +9,15 @@
 
 #include "swarm-ports.h"
 
+#include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <source_location>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace hopnet::core::test {
@@ -68,6 +72,48 @@ private:
     swarm::core::Time now_ = 0.0;
 };
 
+/// Timers on a FakeClock, run by runDue() in the order they were set. cancel()
+/// takes one out, unless `cancels` is false: a scheduler that has only
+/// schedule(), where a cancelled timer runs all the same (ITimerScheduler).
+class FakeTimers : public swarm::core::ITimerScheduler {
+public:
+    explicit FakeTimers(const FakeClock& clock) : clock_(clock) {}
+    bool cancels = true;
+
+    void schedule(swarm::core::Time delay, std::function<void()> callback) override {
+        scheduleCancellable(delay, std::move(callback));
+    }
+    swarm::core::TimerHandle scheduleCancellable(swarm::core::Time delay,
+                                                 std::function<void()> callback) override {
+        pending_.push_back({clock_.now() + delay, ++last_, std::move(callback)});
+        return last_;
+    }
+    void cancel(swarm::core::TimerHandle timer) override {
+        if (cancels) std::erase_if(pending_, [&](const Timer& t) { return t.handle == timer; });
+    }
+    std::size_t pending() const { return pending_.size(); }
+    void runDue() {
+        while (true) {
+            const auto due = std::find_if(pending_.begin(), pending_.end(),
+                                          [&](const Timer& t) { return t.at <= clock_.now(); });
+            if (due == pending_.end()) return;
+            const auto callback = std::move(due->callback);
+            pending_.erase(due);
+            callback();
+        }
+    }
+
+private:
+    struct Timer {
+        swarm::core::Time at;
+        swarm::core::TimerHandle handle;
+        std::function<void()> callback;
+    };
+    const FakeClock& clock_;
+    std::vector<Timer> pending_;
+    swarm::core::TimerHandle last_ = swarm::core::kNoTimer;
+};
+
 /// A MAC with a fixed queue length and service time (<= 0: no sample yet).
 class FakeLinkState : public swarm::core::ILinkState {
 public:
@@ -86,6 +132,8 @@ struct NamedTest {
 void TestWireRoundtrip(Checker& c);
 void TestWireFailsClosed(Checker& c);
 void TestWireFuzz(Checker& c);
+void TestWireWriters(Checker& c);
+void TestRepairTimerCancelled(Checker& c);
 void TestTableUpdate(Checker& c);
 void TestTableIndexes(Checker& c);
 void TestEdgeTime(Checker& c);
@@ -146,6 +194,7 @@ inline const std::vector<NamedTest>& AllTests() {
         {"wire-roundtrip", TestWireRoundtrip},
         {"wire-fails-closed", TestWireFailsClosed},
         {"wire-fuzz", TestWireFuzz},
+        {"wire-writers", TestWireWriters},
         {"intrart-update", TestTableUpdate},
         {"intrart-indexes", TestTableIndexes},
         {"edge-time", TestEdgeTime},
@@ -186,6 +235,7 @@ inline const std::vector<NamedTest>& AllTests() {
         {"interzone-determinism", TestInterZoneDeterminism},
         {"repair-success", TestRepairSuccess},
         {"repair-failure", TestRepairFailure},
+        {"repair-timer-cancelled", TestRepairTimerCancelled},
         {"repair-sources", TestRepairSources},
         {"notification-invalid", TestNotificationInvalid},
         {"splice-loop", TestSpliceLoop},

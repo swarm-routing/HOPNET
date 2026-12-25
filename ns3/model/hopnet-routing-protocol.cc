@@ -323,7 +323,8 @@ void RoutingProtocol::DoNodeStart() {
 void RoutingProtocol::ClearState() {
     // The base cancels every timer right after this (GoDown), so what counts
     // or flags a pending one starts over.
-    m_purgeArmed = false;
+    m_purgeTimer = swarm::core::kNoTimer;
+    m_repairTimers.clear();
     m_jitteredBroadcasts = 0;
     std::deque<Held> held;
     held.swap(m_waiting);
@@ -420,9 +421,14 @@ void RoutingProtocol::Process(const core::Outcome& o, Data* data, core::DataHead
             break;
         }
     }
+    if (const auto it = m_repairTimers.find(o.repairEnded); it != m_repairTimers.end()) {
+        Timers().cancel(it->second);
+        m_repairTimers.erase(it);
+    }
     if (o.repairFor != swarm::core::kInvalidAddress) {
         const swarm::core::NodeAddress dest = o.repairFor;
-        Timers().schedule(o.repairWait, [this, dest] {
+        m_repairTimers[dest] = Timers().scheduleCancellable(o.repairWait, [this, dest] {
+            m_repairTimers.erase(dest);
             if (m_inter) Process(m_inter->onRepairTimeout(dest), nullptr, nullptr);
         });
     }
@@ -469,14 +475,23 @@ void RoutingProtocol::Hold(const Data& data, const core::DataHeader& header) {
 
 void RoutingProtocol::ArmPurge() {
     // m_waiting is oldest first (Hold appends; Resume and Discard keep the
-    // order), so the front expires first. A packet is past its timeout once
+    // order), so the front expires first; a timer set for a packet that has
+    // left the front is stale and goes. A packet is past its timeout once
     // Now() - since exceeds it (PurgeWaiting), hence one time step after (a
     // nanosecond at ns-3's default resolution; never zero at a coarser one).
-    if (!m_purgeHeldOnExpiry || m_purgeArmed || m_waiting.empty()) return;
-    const Time due = m_waiting.front().since + Seconds(m_repairBufferTimeout) + TimeStep(1);
-    m_purgeArmed = true;
-    Timers().schedule((due - Simulator::Now()).GetSeconds(), [this] {
-        m_purgeArmed = false;
+    if (!m_purgeHeldOnExpiry) return;
+    const Time due = m_waiting.empty()
+                         ? Time()
+                         : m_waiting.front().since + Seconds(m_repairBufferTimeout) + TimeStep(1);
+    if (m_purgeTimer != swarm::core::kNoTimer) {
+        if (due == m_purgeDue) return;
+        Timers().cancel(m_purgeTimer);
+        m_purgeTimer = swarm::core::kNoTimer;
+    }
+    if (m_waiting.empty()) return;
+    m_purgeDue = due;
+    m_purgeTimer = Timers().scheduleCancellable((due - Simulator::Now()).GetSeconds(), [this] {
+        m_purgeTimer = swarm::core::kNoTimer;
         PurgeWaiting();
         ArmPurge();
     });
@@ -493,6 +508,7 @@ void RoutingProtocol::Resume(swarm::core::NodeAddress dest) {
             ++it;
         }
     }
+    ArmPurge();
     for (Held& h : ready) {
         if (!m_inter) return;
         Process(m_inter->resume(*h.header), &h.data, h.header.get());
@@ -508,6 +524,7 @@ void RoutingProtocol::Discard(swarm::core::NodeAddress dest) {
             ++it;
         }
     }
+    ArmPurge();
 }
 
 void RoutingProtocol::PurgeWaiting() {
