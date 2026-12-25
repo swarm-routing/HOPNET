@@ -14,11 +14,6 @@ zenodo_concept = "24125265"
 title = "HOPNET"
 dual = ["core/"]
 
-# No SonarQube Cloud project yet (swarm-routing/.github#104): no Sonar badges or
-# sonar-project.properties until the repository is imported there and has code.
-[quality]
-sonar = false
-
 [settings]
 # GitHub settings as code: swarm-routing/.github tools/repo-settings (swarm-routing/.github#117).
 description = "HOPNET (Wang, 2007) as a standalone swarm routing protocol for MANETs: ant-colony routing over routing zones, proactive inside a zone and reactive between zones. A simulator-agnostic C++ core and an ns-3 contrib module on swarm-core."

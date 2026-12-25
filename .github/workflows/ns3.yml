@@ -7,8 +7,8 @@ name: ns-3
 # supports), on the swarm-core release swarm-core.lock names (its `main` in
 # the canary leg), with the org quality gates: strict warnings, coverage
 # (report-only, to Codecov), determinism, clang-format and licence headers.
-# SonarQube Cloud stays off until the repository has a project there
-# (org-sync.toml `sonar = false`, swarm-routing/.github#104). routing-bench
+# SonarQube Cloud (sonar-project.properties) takes the coverage once its project
+# uses CI-based analysis; until then the scan skips with a warning. routing-bench
 # (swarm-routing/ns3-tools) is built beside it so the harness arm
 # (ns3/helper/hopnet-bench-arms.cc) compiles and runs.
 #
@@ -62,13 +62,15 @@ jobs:
       # Older images may predate these options: automatic `latest` legs only.
       strict-warnings: ${{ inputs.ns3-versions == '' }}
       coverage: ${{ inputs.ns3-versions == '' }}
-      sonar: false
+      sonar: ${{ inputs.ns3-versions == '' }}
       # The delivery smoke through the harness, as ns3-tools runs its stock arms.
       run: routing-compare --scenario=paper --nNodes=20 --time=30 --runs=1 --protocols=hopnet
       determinism: hopnet-example --seed={seed}
       dual-roots: 'core/'
       core-roots: 'core/'
       core-deps: swarm-routing/swarm-core@da601f31f88c42574b65530b8e6f8fed1f546351:core
+    secrets:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
 
   # The coverage report of the `ci` job to Codecov (report-only; GitHub OIDC).
   codecov:
