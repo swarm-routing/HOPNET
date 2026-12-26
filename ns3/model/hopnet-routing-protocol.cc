@@ -62,8 +62,8 @@ TypeId RoutingProtocol::GetTypeId() {
             .SetParent<SwarmRoutingBase>()
             .SetGroupName("Hopnet")
             .AddConstructor<RoutingProtocol>()
-            // core::Config's fields (#94); each row of docs/fidelity.md
-            // "Parameters" names its attribute.
+            // core::Config's fields (#94); docs/configuration.md has one row
+            // per attribute.
             .AddAttribute("ZoneRadius",
                           "Zone radius in hops, also the internal forward ant's hop limit "
                           "(fidelity \"Zone radius (hops)\"). At least 1.",
