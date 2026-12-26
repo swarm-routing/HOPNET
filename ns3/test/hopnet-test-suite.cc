@@ -24,7 +24,9 @@
 //   (OnDataUndelivered, ResendData), a local repair at a transit relay that
 //   succeeds (Hold, Resume, the notification ant) and one that fails (the
 //   repair timer, the error ant, Discard), and the held queue's capacity and
-//   timeout (PurgeWaiting); each run twice with the same seed.
+//   timeout (PurgeWaiting); each run twice with the same seed;
+// - the node lifecycle (#88): a relay that crashes or shuts down and starts
+//   again.
 // Through the include path (core/, resolved past the contrib link), not
 // "../../core/...": gcov would collapse that beside the link, not its target.
 #include "test/hopnet-check.h"
@@ -55,6 +57,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <string>
@@ -775,6 +778,7 @@ using NodeKind = std::pair<uint32_t, int>;
 struct Checkpoint {
     uint32_t waiting = 0;  ///< Waiting()
     uint32_t interRt = 0;  ///< InterRtRecords()
+    uint32_t cells = 0;    ///< IntraRtCells()
     uint64_t drops = 0;    ///< the node's routeErrorDrops so far
 };
 
@@ -788,6 +792,7 @@ struct FieldRun {
     uint32_t sent = 0;
     uint32_t received = 0;
     uint32_t receivedAfterBreak = 0;         ///< sent at or after the last Move
+    std::vector<int64_t> receivedAt;         ///< when each packet was received
     std::map<NodeKind, uint64_t> antTx;      ///< AntTx (node, core::AntType byte)
     std::map<NodeKind, uint64_t> antRx;      ///< ControlRx (node, kind)
     std::map<NodeKind, uint64_t> decisions;  ///< DataDecision (node, RouteAction)
@@ -861,6 +866,30 @@ public:
         m_restarts.push_back({down, up, node});
         return *this;
     }
+    /// At `t`, `op` on node `node` as SwarmLifecycleHelper does it: the
+    /// protocol, its interfaces and its radio (#88).
+    Field& Lifecycle(double t, uint32_t node, SwarmLifecycleOp op) {
+        m_lifecycle.push_back({t, node, op});
+        return *this;
+    }
+    /// Node `node` crashes inside the AntTx trace of its first ant of `type` at
+    /// or after `t`, and starts `down` seconds later (0: at once, still inside
+    /// the trace; negative: never).
+    Field& CrashInAntTx(double t, uint32_t node, AntType type, double down = -1.0) {
+        m_crashIn = {t, node, static_cast<int>(type), down};
+        return *this;
+    }
+    /// Node `node` crashes for good inside the first error callback of a data
+    /// packet it drops.
+    Field& CrashInDrop(uint32_t node) {
+        m_crashIn = {0.0, node, kInDrop, -1.0};
+        return *this;
+    }
+    /// Shuts node `node` down before the simulation runs.
+    Field& ShutdownBeforeRun(uint32_t node) {
+        m_downBeforeRun = node;
+        return *this;
+    }
     /// Records node `node` at `t` (FieldRun::samples).
     Field& Sample(double t, uint32_t node) {
         m_checkpoints.emplace_back(t, node);
@@ -906,6 +935,7 @@ public:
         InternetStackHelper().AssignStreams(nodes, stream);
 
         m_run = FieldRun{};
+        m_crashArmed = m_crashIn.has_value();
         m_nodes = nodes;
         m_dst = m_dstIndex >= 0 ? ifs.GetAddress(static_cast<uint32_t>(m_dstIndex))
                                 : Ipv4Address("10.1.0.250");
@@ -944,9 +974,12 @@ public:
             Simulator::Schedule(Seconds(r.down), [this, i = r.node] { Proto(i)->Shutdown(); });
             Simulator::Schedule(Seconds(r.up), [this, i = r.node] { Proto(i)->Start(); });
         }
+        for (const auto& l : m_lifecycle)
+            SwarmLifecycleHelper().Schedule(Seconds(l.t), nodes.Get(l.node), l.op);
         for (const auto& [t, node] : m_checkpoints) {
             Simulator::Schedule(Seconds(t), [this, t, node] {
                 m_run.samples[{t, node}] = {Proto(node)->Waiting(), Proto(node)->InterRtRecords(),
+                                            Proto(node)->IntraRtCells(),
                                             m_run.routeErrorDrops[node]};
             });
         }
@@ -956,6 +989,7 @@ public:
                     m_run.maxWaiting[i] = std::max(m_run.maxWaiting[i], Proto(i)->Waiting());
             });
         }
+        if (m_downBeforeRun) Proto(*m_downBeforeRun)->Shutdown();
         Simulator::Stop(Seconds(stop));
         Simulator::Run();
         for (uint32_t i = 0; i < n; ++i) {
@@ -980,6 +1014,33 @@ private:
         uint32_t node;
     };
 
+    struct Operated {
+        double t;
+        uint32_t node;
+        SwarmLifecycleOp op;
+    };
+
+    static constexpr int kInDrop = -1;
+    struct CrashedIn {
+        double t;
+        uint32_t node;
+        int where;  ///< an ant's type (AntTx), or kInDrop
+        double down;
+    };
+
+    void MaybeCrash(uint32_t node, int where) {
+        if (!m_crashArmed || node != m_crashIn->node || where != m_crashIn->where ||
+            Simulator::Now() < Seconds(m_crashIn->t))
+            return;
+        m_crashArmed = false;
+        Ptr<ns3::hopnet::RoutingProtocol> p = Proto(node);
+        p->Crash();
+        if (m_crashIn->down > 0.0)
+            Simulator::Schedule(Seconds(m_crashIn->down), [p] { p->Start(); });
+        else if (m_crashIn->down == 0.0)
+            p->Start();
+    }
+
     static uint32_t Index(const std::string& context) {
         return static_cast<uint32_t>(std::stoul(context));
     }
@@ -996,6 +1057,7 @@ private:
         ++m_run.antTx[{Index(node), type}];
         m_run.firstAntTx.try_emplace({Index(node), type}, Now());
         Log(node, "tx ant " + std::to_string(type) + (broadcast ? " bcast" : " ucast"));
+        MaybeCrash(Index(node), type);
     }
     void ControlRx(std::string node, uint8_t kind, uint32_t) {
         ++m_run.antRx[{Index(node), kind}];
@@ -1041,6 +1103,7 @@ private:
         ++m_run.routeErrorDrops[Index(node)];
         m_run.dropped.emplace_back(Now(), p->GetUid());
         Log(node, "drop data");
+        MaybeCrash(Index(node), kInDrop);
     }
     void Send() {
         ++m_run.sent;
@@ -1051,6 +1114,7 @@ private:
     void Receive(Ptr<Socket> s) {
         while (Ptr<Packet> p = s->Recv()) {
             ++m_run.received;
+            m_run.receivedAt.push_back(Now());
             if (Simulator::Now() >= m_breakAt) ++m_run.receivedAfterBreak;
             if (m_resentUids.count(p->GetUid())) ++m_run.resentDelivered;
             Log(std::to_string(m_dstIndex), "rx data");
@@ -1067,6 +1131,10 @@ private:
     std::vector<double> m_extra;
     std::vector<Moved> m_moves;
     std::vector<Restarted> m_restarts;
+    std::vector<Operated> m_lifecycle;
+    std::optional<CrashedIn> m_crashIn;
+    std::optional<uint32_t> m_downBeforeRun;
+    bool m_crashArmed = false;
     std::vector<std::pair<double, uint32_t>> m_checkpoints;
 
     FieldRun m_run;
@@ -1325,13 +1393,14 @@ private:
 };
 
 /// #305, PurgeHeldOnExpiry across a restart: node 0 holds a packet from 3.0 s
-/// (its expiry timer set for 4.0 s), shuts down at 3.2 s (the base cancels
-/// every timer) and starts at 3.3 s, then holds another at 3.5 s. Each still
-/// goes at its own expiry.
+/// (its expiry timer set for 4.0 s), shuts down at 3.2 s, which drops the
+/// packet (#88) and cancels every timer, and starts at 3.3 s, then holds
+/// another at 3.5 s, which goes at its own expiry.
 class HeldPurgeRestartTestCase : public TestCase {
 public:
     HeldPurgeRestartTestCase()
-        : TestCase("failure: PurgeHeldOnExpiry keeps its timer across a restart (#305)") {}
+        : TestCase("failure: a shutdown drops what is held, and PurgeHeldOnExpiry's timer "
+                   "works after the restart (#305, #88)") {}
 
 private:
     void DoRun() override {
@@ -1346,10 +1415,192 @@ private:
         FieldRun r;
         HOPNET_RUN_TWICE(f, 1, 5.0, r);
         NS_TEST_ASSERT_MSG_EQ(r.sent, 2u, "packets sent");
-        NS_TEST_EXPECT_MSG_EQ((r.samples[{3.6, 0}].waiting), 2u, "both held");
-        NS_TEST_EXPECT_MSG_EQ((r.samples[{4.01, 0}].waiting), 1u,
-                              "the first goes at its expiry, after the restart");
-        NS_TEST_EXPECT_MSG_EQ((r.samples[{4.51, 0}].waiting), 0u, "the second at its own");
+        NS_TEST_ASSERT_MSG_EQ(r.dropped.size(), 2u, "both dropped");
+        NS_TEST_EXPECT_MSG_EQ(r.dropped[0].first, Seconds(3.2).GetNanoSeconds(),
+                              "the first with the shutdown");
+        NS_TEST_EXPECT_MSG_EQ((r.samples[{3.6, 0}].waiting), 1u,
+                              "the second, sent after the restart, is held");
+        NS_TEST_EXPECT_MSG_EQ((r.samples[{4.01, 0}].waiting), 1u, "for its whole timeout");
+        NS_TEST_EXPECT_MSG_EQ((r.samples[{4.51, 0}].waiting), 0u, "and goes at its own expiry");
+    }
+};
+
+/// #88: the chain 0-1-2-3-4 at zone radius 2, a flow 0 -> 4 (between zones),
+/// and node 2, the only relay between the halves, down from 10 s to 16 s, by a
+/// crash and by a shutdown. It forgets every route at once, sends nothing while
+/// down, learns the zones again after the start, and the flow recovers.
+class RelayRestartTestCase : public TestCase {
+public:
+    RelayRestartTestCase()
+        : TestCase("lifecycle: a relay down and up again keeps no route; delivery recovers (#88)") {
+    }
+
+private:
+    void DoRun() override {
+        for (const SwarmLifecycleOp down : {SwarmLifecycleOp::Crash, SwarmLifecycleOp::Shutdown}) {
+            Field f({{0, 0, 0}, {200, 0, 0}, {400, 0, 0}, {600, 0, 0}, {800, 0, 0}});
+            f.Flow(0, 4, 5.0, 0.1, 230)
+                .Lifecycle(10.0, 2, down)
+                .Lifecycle(16.0, 2, SwarmLifecycleOp::Start)
+                .Sample(9.99, 2)
+                .Sample(10.001, 2)
+                .Sample(15.99, 2)
+                .Sample(16.0, 2)
+                .Sample(28.0, 2);
+            FieldRun r;
+            HOPNET_RUN_TWICE(f, 1, 29.0, r);
+            const auto in = [&r](double from, double to) {
+                return std::count_if(r.receivedAt.begin(), r.receivedAt.end(), [&](int64_t t) {
+                    return t >= Seconds(from).GetNanoSeconds() && t < Seconds(to).GetNanoSeconds();
+                });
+            };
+            NS_TEST_EXPECT_MSG_GT(in(5.0, 10.0), 0, "delivered before");
+            NS_TEST_EXPECT_MSG_EQ(in(10.1, 16.0), 0, "nothing while the only relay is down");
+            NS_TEST_EXPECT_MSG_GT(in(20.0, 29.0), 0, "delivered again after the restart");
+            NS_TEST_EXPECT_MSG_GT((r.samples[{9.99, 2}].cells), 0u, "node 2 has routes");
+            for (const double t : {10.001, 15.99, 16.0}) {
+                const Checkpoint& s = r.samples[{t, 2}];
+                NS_TEST_EXPECT_MSG_EQ(s.cells, 0u, "no IntraRT cell at " << t);
+                NS_TEST_EXPECT_MSG_EQ(s.interRt, 0u, "no InterRT record at " << t);
+                NS_TEST_EXPECT_MSG_EQ(s.waiting, 0u, "nothing held at " << t);
+            }
+            NS_TEST_EXPECT_MSG_GT((r.samples[{28.0, 2}].cells), 0u, "and learns them again");
+            for (const std::string& line : r.trace) {
+                const int64_t t = std::stoll(line);
+                if (t > Seconds(10.0).GetNanoSeconds() && t < Seconds(16.0).GetNanoSeconds()) {
+                    NS_TEST_EXPECT_MSG_EQ((line.find(" n2 ") == std::string::npos), true,
+                                          "node 2 is silent while down: " << line);
+                }
+            }
+        }
+    }
+};
+
+/// #88: a trace callback takes the node down in the middle of its internal-ant
+/// tick, and starts it at once or later. One chain of ticks goes on: after the
+/// restart the node's ants are exactly a period apart.
+class CrashInsideTickTestCase : public TestCase {
+public:
+    CrashInsideTickTestCase()
+        : TestCase("lifecycle: a crash inside an internal-ant tick leaves one chain (#88)") {}
+
+private:
+    void DoRun() override {
+        for (const double down : {0.0, 0.5}) {
+            Field f({{0, 0, 0}});  // alone, so every ant is its own
+            f.Flow(0, -1, 1.0, 1.0, 1).CrashInAntTx(4.0, 0, AntType::InternalForward, down);
+            FieldRun r;
+            HOPNET_RUN_TWICE(f, 1, 20.0, r);
+            std::vector<int64_t> at;  // the internal ants of node 0, from the crash on
+            for (const std::string& line : r.trace) {
+                const int64_t t = std::stoll(line);
+                if (line.find(" n0 tx ant 0") != std::string::npos &&
+                    t >= Seconds(4.0).GetNanoSeconds())
+                    at.push_back(t);
+            }
+            NS_TEST_ASSERT_MSG_GT(at.size(), 6u, "ants after the restart");
+            for (std::size_t i = 2; i < at.size(); ++i)  // at[0]: the crash; at[1]: the start's
+                NS_TEST_EXPECT_MSG_EQ(at[i] - at[i - 1], Seconds(2.0).GetNanoSeconds(),
+                                      "one chain, down " << down << " s, ant " << i);
+        }
+    }
+};
+
+/// #88: a node shut down before the simulation runs sends nothing until it is
+/// started, then one chain of internal ants.
+class DownBeforeRunTestCase : public TestCase {
+public:
+    DownBeforeRunTestCase()
+        : TestCase("lifecycle: a node down before the run starts one chain of ticks (#88)") {}
+
+private:
+    void DoRun() override {
+        Field f({{0, 0, 0}});  // alone, so every ant is its own
+        f.Flow(0, -1, 1.0, 1.0, 1).ShutdownBeforeRun(0).Lifecycle(5.0, 0, SwarmLifecycleOp::Start);
+        FieldRun r;
+        HOPNET_RUN_TWICE(f, 1, 20.0, r);
+        std::vector<int64_t> at;
+        for (const std::string& line : r.trace)
+            if (line.find(" n0 tx ant 0") != std::string::npos) at.push_back(std::stoll(line));
+        NS_TEST_ASSERT_MSG_GT(at.size(), 5u, "ants after the start");
+        NS_TEST_EXPECT_MSG_EQ((at[0] >= Seconds(5.0).GetNanoSeconds()), true, "none before it");
+        for (std::size_t i = 1; i < at.size(); ++i)
+            NS_TEST_EXPECT_MSG_EQ(at[i] - at[i - 1], Seconds(2.0).GetNanoSeconds(),
+                                  "one chain, ant " << i);
+    }
+};
+
+/// #88: a callback takes the node down while the adapter works on its packets:
+/// in the error callback of a dropped one (at its expiry, at the capacity, at
+/// the end of a failed repair) or in the AntTx of the discovery a packet
+/// started. Every packet is dropped once, and none stays held.
+class CrashInsideCallbackTestCase : public TestCase {
+public:
+    CrashInsideCallbackTestCase()
+        : TestCase("lifecycle: a crash inside a callback drops each packet once (#88)") {}
+
+private:
+    static constexpr uint32_t kAny = 0;
+    void Check(Field f, double stop, uint32_t node, uint32_t packets, const std::string& what) {
+        FieldRun r;
+        HOPNET_RUN_TWICE(f, 1, stop, r);
+        std::set<uint64_t> uids;
+        for (const auto& [t, uid] : r.dropped)
+            uids.insert(uid);
+        NS_TEST_EXPECT_MSG_GT(r.routeErrorDrops[node], 0u, what << ": dropped");
+        NS_TEST_EXPECT_MSG_EQ(uids.size(), r.dropped.size(), what << ": none reported twice");
+        if (packets != kAny)
+            NS_TEST_EXPECT_MSG_EQ(r.dropped.size(), packets, what << ": every packet reported");
+        NS_TEST_EXPECT_MSG_EQ(r.waiting[node], 0u, what << ": none held");
+    }
+    void DoRun() override {
+        const std::vector<Vector> chain{
+            {0, 0, 0}, {200, 0, 0}, {400, 0, 0}, {600, 0, 0}, {800, 0, 0}};
+        for (const bool onExpiry : {false, true}) {
+            Field expiry(chain);
+            expiry.With("RepairBufferTimeout", DoubleValue(1.0))
+                .With("PurgeHeldOnExpiry", BooleanValue(onExpiry))
+                .Flow(0, -1, 3.0, 0.01, 3)
+                .CrashInDrop(0);
+            Check(expiry, 9.0, 0, 3, onExpiry ? "expiry timer" : "expiry at the tick");
+        }
+        Field full(chain);
+        full.With("RepairBufferCapacity", UintegerValue(4))
+            .Flow(0, -1, 3.0, 0.01, 5)
+            .CrashInDrop(0);
+        Check(full, 5.0, 0, 5, "capacity");
+        Field repair = RepairField(false);
+        repair.CrashInDrop(1);
+        Check(repair, 12.0, 1, kAny, "failed repair");
+        Field discovery(chain);
+        discovery.Flow(0, 4, 5.0, 0.1, 1).CrashInAntTx(5.0, 0, AntType::ExternalForward);
+        Check(discovery, 9.0, 0, 1, "discovery");
+    }
+};
+
+/// #88: the protocol alone is shut down (its radio and interfaces stay up), so
+/// frames still reach node 1 of the chain 0-1-2: it routes no data packet and
+/// learns no route from them.
+class DownNodeIgnoresFramesTestCase : public TestCase {
+public:
+    DownNodeIgnoresFramesTestCase()
+        : TestCase("lifecycle: a protocol that is down takes no frame in (#88)") {}
+
+private:
+    void DoRun() override {
+        Field f({{0, 0, 0}, {200, 0, 0}, {400, 0, 0}});
+        f.Flow(0, 2, 5.0, 0.1, 40).Restart(6.0, 8.5, 1).Sample(8.49, 1);
+        FieldRun r;
+        HOPNET_RUN_TWICE(f, 1, 9.0, r);
+        NS_TEST_EXPECT_MSG_GT(r.received, 0u, "node 1 relayed before");
+        NS_TEST_EXPECT_MSG_EQ((r.samples[{8.49, 1}].cells), 0u, "no route learned while down");
+        for (const std::string& line : r.trace) {
+            const int64_t t = std::stoll(line);
+            if (t > Seconds(6.0).GetNanoSeconds() && t < Seconds(8.5).GetNanoSeconds()) {
+                NS_TEST_EXPECT_MSG_EQ((line.find(" n1 ") == std::string::npos), true,
+                                      "node 1 decides nothing while down: " << line);
+            }
+        }
     }
 };
 
@@ -1483,6 +1734,11 @@ public:
         AddTestCase(new RepairFailsTestCase, TestCase::Duration::QUICK);
         AddTestCase(new HeldQueueBoundsTestCase, TestCase::Duration::QUICK);
         AddTestCase(new HeldPurgeRestartTestCase, TestCase::Duration::QUICK);
+        AddTestCase(new RelayRestartTestCase, TestCase::Duration::QUICK);
+        AddTestCase(new CrashInsideTickTestCase, TestCase::Duration::QUICK);
+        AddTestCase(new DownBeforeRunTestCase, TestCase::Duration::QUICK);
+        AddTestCase(new CrashInsideCallbackTestCase, TestCase::Duration::QUICK);
+        AddTestCase(new DownNodeIgnoresFramesTestCase, TestCase::Duration::QUICK);
         AddTestCase(new ResumeOnZoneRouteTestCase, TestCase::Duration::QUICK);
         AddTestCase(new DiamondDiscoveryTestCase, TestCase::Duration::QUICK);
     }

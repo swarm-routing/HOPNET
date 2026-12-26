@@ -525,4 +525,145 @@ void TestObserverSilent(Checker& c) {
             "per-kind and per-action counters filled");
 }
 
+void TestNodeReset(Checker& c) {
+    // #88: InterZone::reset() is the one call that clears a node's state.
+    Recorder rec;
+    Net net = fig41(1, {}, &rec);
+    net.send(S, T);
+    net.cut(I, M);
+    net.send(S, T);  // I, the relay, starts a repair and buffers
+    const std::uint32_t acceptedFromS = net.inter(T).acceptedSeq(S);
+    c.check(net.inter(I).repairing(T) && net.inter(S).table().size() > 0 && acceptedFromS > 0,
+            "state to clear: a repair at I, a record at S, S's generation at T");
+    // A bordercast waiting at D, and its query in D's histories.
+    const Ant query{.type = AntType::ExternalForward,
+                    .source = S,
+                    .destination = T,
+                    .seq = 70,
+                    .hops = 0,
+                    .time = 0.01,
+                    .path =
+                        [] {
+                            VisitedPath p(8);
+                            p.push(S, 0.0);
+                            return p;
+                        }(),
+                    .target = D};
+    c.check(net.inter(D).onReceive(query, C).querySeq == 70, "D's bordercast waits");
+
+    for (NodeAddress v : {S, D, I, T}) {
+        const std::uint32_t seq = net.intra(v).lastSeq();
+        net.inter(v).reset();
+        c.check(net.intra(v).table().size() == 0 && net.intra(v).table().zone().empty() &&
+                    net.intra(v).table().neighbours().empty() &&
+                    net.intra(v).table().peripheral(2).empty() &&
+                    net.intra(v).table().pheromone().size() == 0,
+                "the IntraRT and its indexes are empty");
+        c.check(net.inter(v).table().size() == 0 && net.inter(v).table().bytes() == 0,
+                "the InterRT is empty");
+        c.check(net.intra(v).lastSeq() == seq, "the SeqNo counter stays");
+    }
+    c.check(!net.inter(I).repairing(T) && net.inter(I).onRepairTimeout(T).decisions.empty(),
+            "I's repair is gone");
+    c.check(net.inter(T).acceptedSeq(S) == 0, "T's accepted generations are gone");
+    c.check(net.inter(D).onQueryDelay(S, 70).decisions.empty(), "D's waiting bordercast is gone");
+    c.check(rec.balance() == tableEntries(net), "every cell and record cleared was reported");
+    c.check(!rec.states.empty() && rec.states.back() == std::pair<std::uint32_t, std::uint32_t>{},
+            "and the empty footprint");
+    const std::size_t routes = rec.routes.size();
+    net.inter(D).reset();
+    c.check(rec.routes.size() == routes, "a second reset changes nothing");
+
+    // The nodes come back: internal ants rebuild the zones.
+    net.link(I, M);
+    net.period();
+    net.period();
+    c.check(net.inter(D).onReceive(query, C).querySeq == 70,
+            "D takes the query it had seen before the reset as new");
+
+    // S alone restarts. T remembers its last generation, so its new discovery
+    // is answered only because the SeqNo counter went on ([W07] p. 27).
+    net.send(S, T);
+    const std::uint32_t before = net.inter(T).acceptedSeq(S);
+    net.inter(S).reset();
+    net.period();
+    const std::size_t delivered = net.delivered.size();
+    net.send(S, T);
+    c.check(before > 0 && net.inter(T).acceptedSeq(S) > before &&
+                net.delivered.size() == delivered + 1,
+            "S's first discovery after a restart is a new generation at T");
+}
+
+void TestNodeResetLateAnts(Checker& c) {
+    // #88: an ant from before a restart that arrives after it is taken as a
+    // first one, since the histories went with the node. It is bounded: one
+    // answer per query, a loop-free route, and a newer answer replaces it.
+    const auto last = [](const Net& net, AntType type, NodeAddress to) {
+        Net::Sent found{};
+        for (const auto& s : net.antsOf(type))
+            if (s.to == to && s.ant.target == to) found = s;
+        return found;
+    };
+    const auto simple = [](std::vector<NodeAddress> path) {
+        std::sort(path.begin(), path.end());
+        return std::adjacent_find(path.begin(), path.end()) == path.end();
+    };
+    // No data packet of the last send crossed the same link twice.
+    const auto noLoop = [](const Net& net) {
+        auto hops = net.dataHops;
+        std::sort(hops.begin(), hops.end());
+        return std::adjacent_find(hops.begin(), hops.end()) == hops.end();
+    };
+
+    // The source restarts, and an old answer reaches it: its Path leads over
+    // the link O-U, cut since.
+    for (std::uint64_t seed = 1; seed <= 20; ++seed) {
+        Net net = fig41(seed);
+        net.send(S, T);
+        const Net::Sent old = last(net, AntType::Backward, S);
+        const std::vector<NodeAddress> oldPath = nodesOf(old.ant.path);
+        c.check(old.ant.source == T && oldPath.front() == S && oldPath.back() == T,
+                "T's answer to S");
+        const bool overU = std::find(oldPath.begin(), oldPath.end(), U) != oldPath.end();
+        net.cut(overU ? O : P, overU ? U : R);
+        net.inter(S).reset();
+        net.period();
+        c.check(net.inject(S, old.ant, old.from).routeReady == T &&
+                    net.inter(S).table().find(T, 0.0)->path == oldPath && simple(oldPath),
+                "S takes the old answer after its restart: a loop-free route");
+        net.dataHops.clear();
+        net.send(S, T);
+        c.check(noLoop(net), "and data sent on it over the cut link does not loop");
+
+        net.inter(S).reset();
+        net.inject(S, old.ant, old.from);
+        Ant newer = old.ant;
+        ++newer.seq;
+        net.inject(S, newer, old.from);
+        c.check(net.inter(S).table().find(T, 0.0)->seq == newer.seq &&
+                    net.inject(S, old.ant, old.from).routeReady == kInvalidAddress,
+                "a newer answer replaces it, and the old one does not come back");
+    }
+
+    // The destination restarts, and a copy of an old query reaches it.
+    Net net = fig41();
+    net.send(S, T);
+    const Net::Sent query = last(net, AntType::ExternalForward, T);
+    const std::uint32_t before = net.inter(S).table().find(T, 0.0)->seq;
+    c.check(query.ant.source == S, "S's query to T");
+    net.inter(T).reset();
+    net.period();
+    net.inject(T, query.ant, query.from);
+    const InterRoute* route = net.inter(S).table().find(T, 0.0);
+    c.check(route && route->seq > before && simple(route->path),
+            "T answers the old query after its restart: a loop-free route at S");
+    net.ants.clear();
+    net.inject(T, query.ant, query.from);
+    c.check(net.antsOf(AntType::Backward).empty(), "once: a further copy dies");
+    net.dataHops.clear();
+    const std::size_t delivered = net.delivered.size();
+    net.send(S, T);
+    c.check(net.delivered.size() == delivered + 1 && noLoop(net), "data on that route arrives");
+}
+
 }  // namespace hopnet::core::test

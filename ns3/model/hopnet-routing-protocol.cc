@@ -284,10 +284,7 @@ void RoutingProtocol::DoInitialize() {
     m_intra =
         std::make_unique<core::IntraZone>(config, self, Clock(), LinkState(), Rng(), &Observer());
     m_inter = std::make_unique<core::InterZone>(config, *m_intra, Clock(), &Observer());
-    // The first internal ant at U[0, period) (fidelity, "First internal ant"),
-    // drawn into a named local from the seeded stream (org rule 5).
-    const double draw = Rng().uniform();
-    Timers().schedule(draw * config.internalAntPeriod, [this] { InternalAntTick(); });
+    if (!IsDown()) ScheduleFirstInternalAnt();  // down already: DoNodeStart does
     // Query detection by overhearing (#5 (s)): frames addressed to other
     // nodes, on every device but the loopback, as Termite's adapter does.
     if (config.queryDetection && config.queryOverhearing) {
@@ -312,17 +309,36 @@ void RoutingProtocol::DoDispose() {
 }
 
 void RoutingProtocol::DoNodeShutdown() {
-    m_purgeArmed = false;
+    ClearState();  // [W07] has no leaving control: nothing to send first
 }
 
 void RoutingProtocol::DoNodeCrash() {
-    m_purgeArmed = false;
+    ClearState();
 }
 
 void RoutingProtocol::DoNodeStart() {
-    if (!m_purgeHeldOnExpiry) return;  // the default path as before
-    PurgeWaiting();                    // what expired while down, so the timer is ahead
-    ArmPurge();
+    if (m_intra) ScheduleFirstInternalAnt();
+}
+
+void RoutingProtocol::ClearState() {
+    // The base cancels every timer right after this (GoDown), so what counts
+    // or flags a pending one starts over, and a tick under way is the last of
+    // its chain (InternalAntTick).
+    ++m_life;
+    m_purgeArmed = false;
+    m_jitteredBroadcasts = 0;
+    std::deque<Held> held;
+    held.swap(m_waiting);
+    for (const Held& h : held)
+        DropData(h.data);
+    if (m_inter) m_inter->reset();
+}
+
+void RoutingProtocol::ScheduleFirstInternalAnt() {
+    // At U[0, period) (fidelity, "First internal ant"), drawn into a named
+    // local from the seeded stream (org rule 5).
+    const double draw = Rng().uniform();
+    Timers().schedule(draw * m_intra->config().internalAntPeriod, [this] { InternalAntTick(); });
 }
 
 uint32_t RoutingProtocol::IntraRtCells() const {
@@ -339,8 +355,12 @@ uint32_t RoutingProtocol::InterRtRecords() const {
 
 void RoutingProtocol::InternalAntTick() {
     if (!m_intra) return;
+    const uint32_t life = m_life;
     SendAnt(m_intra->onInternalAntTimer());
     PurgeWaiting();
+    // Both run callbacks (AntTx, a dropped packet's error callback): one that
+    // takes the node down ends this chain, and DoNodeStart begins the next one.
+    if (life != m_life) return;
     Timers().schedule(m_intra->config().internalAntPeriod, [this] { InternalAntTick(); });
 }
 
@@ -353,7 +373,9 @@ void RoutingProtocol::SendAnt(const swarm::core::RouteDecision<core::Ant>& d) {
 
 void RoutingProtocol::Process(const core::Outcome& o, Data* data, core::DataHeader* header) {
     bool handled = false;  // a call decides once about the packet in hand
+    const uint32_t life = m_life;
     for (const auto& d : o.decisions) {
+        if (life != m_life) break;
         switch (d.action) {
         case RouteAction::Broadcast:
             // The flood jitter (#306): at most historyCapacity broadcasts
@@ -406,6 +428,12 @@ void RoutingProtocol::Process(const core::Outcome& o, Data* data, core::DataHead
             break;
         }
     }
+    if (life != m_life) {
+        // A callback took the node down on the way: the rest of `o` is of the
+        // state it lost, and the packet in hand goes as the held ones did.
+        if (data && !handled) DropData(*data);
+        return;
+    }
     if (o.repairFor != swarm::core::kInvalidAddress) {
         const swarm::core::NodeAddress dest = o.repairFor;
         Timers().schedule(o.repairWait, [this, dest] {
@@ -444,10 +472,13 @@ void RoutingProtocol::Hold(const Data& data, const core::DataHeader& header) {
     // Config::repairBufferCapacity packets, none sent after repairBufferTimeout
     // (fidelity, "Local-repair buffer"): the oldest go while it is full, so a
     // capacity lowered at run time holds from the next packet on.
+    const uint32_t life = m_life;
     PurgeWaiting();
-    while (m_waiting.size() >= std::max<std::size_t>(m_repairBufferCapacity, 1)) {
-        DropData(m_waiting.front().data);
-        m_waiting.pop_front();
+    while (m_waiting.size() >= std::max<std::size_t>(m_repairBufferCapacity, 1))
+        DropOldest();
+    if (life != m_life) {  // an error callback took the node down
+        DropData(data);
+        return;
     }
     m_waiting.push_back(Held{data, std::make_unique<core::DataHeader>(header), Simulator::Now()});
     ArmPurge();
@@ -468,40 +499,49 @@ void RoutingProtocol::ArmPurge() {
     });
 }
 
-void RoutingProtocol::Resume(swarm::core::NodeAddress dest) {
-    PurgeWaiting();
-    std::vector<Held> ready;
+std::vector<RoutingProtocol::Held> RoutingProtocol::TakeHeld(swarm::core::NodeAddress dest) {
+    std::vector<Held> taken;
     for (auto it = m_waiting.begin(); it != m_waiting.end();) {
         if (it->header->destination == dest) {
-            ready.push_back(std::move(*it));
+            taken.push_back(std::move(*it));
             it = m_waiting.erase(it);
         } else {
             ++it;
         }
     }
-    for (Held& h : ready) {
+    return taken;
+}
+
+void RoutingProtocol::Resume(swarm::core::NodeAddress dest) {
+    PurgeWaiting();
+    const uint32_t life = m_life;
+    for (Held& h : TakeHeld(dest)) {
+        if (life != m_life) {  // a callback took the node down: the rest goes too
+            DropData(h.data);
+            continue;
+        }
         if (!m_inter) return;
         Process(m_inter->resume(*h.header), &h.data, h.header.get());
     }
 }
 
 void RoutingProtocol::Discard(swarm::core::NodeAddress dest) {
-    for (auto it = m_waiting.begin(); it != m_waiting.end();) {
-        if (it->header->destination == dest) {
-            DropData(it->data);
-            it = m_waiting.erase(it);
-        } else {
-            ++it;
-        }
-    }
+    for (const Held& h : TakeHeld(dest))
+        DropData(h.data);
+}
+
+void RoutingProtocol::DropOldest() {
+    // Out of the queue first: the error callback may take the node down, which
+    // drops the queue (ClearState).
+    const Held oldest = std::move(m_waiting.front());
+    m_waiting.pop_front();
+    DropData(oldest.data);
 }
 
 void RoutingProtocol::PurgeWaiting() {
     const Time limit = Seconds(m_repairBufferTimeout);
-    while (!m_waiting.empty() && Simulator::Now() - m_waiting.front().since > limit) {
-        DropData(m_waiting.front().data);
-        m_waiting.pop_front();
-    }
+    while (!m_waiting.empty() && Simulator::Now() - m_waiting.front().since > limit)
+        DropOldest();
 }
 
 Ipv4Address RoutingProtocol::SelectNextHop(Ipv4Address /*dst*/, Ipv4Address /*src*/,
@@ -535,7 +575,8 @@ bool RoutingProtocol::RouteInput(Ptr<const Packet> p, const Ipv4Header& header,
     }
     // Control packets, broadcast (limited or subnet-directed) and multicast
     // are the base's: only unicast data carries a DataHeader.
-    if (!m_inter || !ipv4 || control || dst.IsBroadcast() || dst.IsMulticast() ||
+    // So is refusing every packet while the node is down.
+    if (!m_inter || IsDown() || !ipv4 || control || dst.IsBroadcast() || dst.IsMulticast() ||
         SubnetBroadcast(ipv4, dst)) {
         return SwarmRoutingBase::RouteInput(p, header, idev, ucb, mcb, lcb, ecb);
     }
@@ -591,7 +632,7 @@ void RoutingProtocol::Overhear(Ptr<NetDevice> /*device*/, Ptr<const Packet> fram
     // Only frames addressed to another node: the rest arrive through the
     // control socket. Only HOPNET's ants (UDP kHopnetPort both ways); the core
     // decides what an overheard ant means.
-    if (type != NetDevice::PACKET_OTHERHOST || !m_inter) return;
+    if (type != NetDevice::PACKET_OTHERHOST || !m_inter || IsDown()) return;
     Ptr<Packet> q = frame->Copy();
     Ipv4Header ip;
     if (q->GetSize() < ip.GetSerializedSize()) return;

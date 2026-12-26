@@ -80,6 +80,18 @@ std::size_t IntraZoneTable::removeStale(Time now, Time timeout) {
     return removed;
 }
 
+void IntraZoneTable::clear() {
+    if (observer_) {
+        for (const auto& kv : meta_)
+            observer_->onRouteChanged(kv.first.first, kv.first.second, false);
+    }
+    pheromone_.clear();
+    meta_.clear();
+    rows_.clear();
+    minHops_.clear();
+    byHops_.clear();
+}
+
 std::vector<NodeAddress> IntraZoneTable::neighbours() const {
     std::vector<NodeAddress> out;
     out.reserve(rows_.size());
