@@ -1,0 +1,64 @@
+# The repair-timer change test (#362): the fix that ends a failed local repair
+# when its timer fires (arm `head`) against its base on `main` (arm `base`),
+# the smoke's two families, 20 paired seeds each. Before the fix the core
+# compared the clock with a deadline: a timer the simulator had rounded to just
+# before it did nothing, and the repair never ended (no error ant, its packets
+# held until they expired, no later repair for that destination). The fix can
+# change the default output, so it needs this comparison (maintainer decision
+# 2026-12-25, on #362).
+#
+# Pre-registered, not dispatched. Seeds 1 to 20, as smoke.yaml: no choice was
+# made on these cells, the fix has no value to tune.
+#
+# The decision rule, fixed here before any run. The fix passes when, in both
+# cells, dPDR's 95 % CI does not lie below zero and dNRL's 95 % CI does not lie
+# above zero (`ns3-campaign verdicts`, head minus base).
+#   - Pass: the fix can merge. "No harm on delivery or load", no claim of a
+#     gain.
+#   - Miss: it does not merge on this run; the cell and the numbers go to #362
+#     and the maintainer decides.
+#   - No difference at all is a possible result: it says the case did not occur
+#     on these seeds, not that the bug is absent (core/test/test-repair.cc and
+#     the ns-3 suite show it).
+#   - d_d99 is reported and decides nothing.
+#
+# BEFORE DISPATCH, fill in the two pins (each a 40-character commit):
+#   base  the merge commit of the PR that turned ResumeOnZoneRoute and
+#         PurgeHeldOnExpiry on by default (#304, #305);
+#   head  the fix's commit, whose core/ and ns3/ differ from base's by the fix
+#         alone (`git diff BASE HEAD -- core ns3`).
+# The placeholders below are not commits: `ns3-campaign` refuses the plan.
+# The dependencies are benchmark-cell.yml's at `ref`: do not merge a change to
+# them while this runs. To run it:
+#
+#   pip install pyyaml
+#   P=tools/bench/campaigns/repair-timer-ab.yaml
+#   C="python3 ../ns3-tools/python/ns3_tool/campaign.py"   # or `ns3-campaign`
+#   $C plan $P                    # 8 jobs; dispatches nothing
+#   $C dispatch $P --cap 4        # re-run until all 8 labels are logged
+#   $C status $P --brief          # every 15 min or so, until all are complete
+#   $C collect $P --out .campaign/repair-timer-ab/cells
+#   $C verdicts $P --dir .campaign/repair-timer-ab/cells
+generation: repair-timer-ab
+ref: main
+repo: swarm-routing/HOPNET
+workflow: benchmark-cell.yml
+program: routing-compare
+cap: 4
+control: base
+# ns3-image.lock's IMAGE_OPTIMIZED_DIGEST on 2026-12-26, as smoke.yaml's.
+image: ghcr.io/swarm-routing/ns3-dev@sha256:05d9448b63152ced60fcbe46ddb65775e9e1113a45ee0890235027553ac59763
+pins:
+  base: {source_sha: BASE_MERGE_COMMIT_OF_THE_DEFAULTS_PR}
+  head: {source_sha: COMMIT_OF_THE_FIX}
+
+arms:
+  base: ""
+  head: ""
+
+cells:
+  grid-rwp: {workflow: benchmark-cell.yml, inputs: {harness: routing-compare, args: "--scenario=paper --nNodes=50 --time=300 --areaX=1500 --areaY=300 --speed=20 --pause=30 --range=300 --propagation=range --mobility=rwp --transport=udp --diag --runs=10 --protocols=hopnet"}, blocks: [1, 11]}
+  static-mesh: {workflow: benchmark-cell.yml, inputs: {harness: routing-compare, args: "--scenario=paper --nNodes=50 --time=300 --areaX=1500 --areaY=300 --speed=20 --pause=300 --range=300 --propagation=range --mobility=rwp --transport=udp --diag --runs=10 --protocols=hopnet"}, blocks: [1, 11]}
+
+jobs:
+  - {arms: [base, head], cells: "*"}
