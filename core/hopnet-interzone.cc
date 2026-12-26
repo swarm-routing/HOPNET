@@ -53,6 +53,19 @@ InterZone::InterZone(const Config& config, IntraZone& intra, const IClock& clock
     intra_.trackInterRt(&table_);
 }
 
+void InterZone::reset() {
+    table_.clear();
+    bordercast_.clear();
+    detected_.clear();
+    detectedOrder_.clear();
+    accepted_.clear();
+    acceptedOrder_.clear();
+    discoveries_.clear();
+    repairs_.clear();
+    pending_.clear();
+    intra_.reset();  // last: it reports the footprint of both tables
+}
+
 // ---- observation ---------------------------------------------------------
 
 Outcome InterZone::observed(Outcome o, NodeAddress dest, bool data) {

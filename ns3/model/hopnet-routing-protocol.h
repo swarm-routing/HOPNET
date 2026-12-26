@@ -40,7 +40,9 @@
 //    goes to InterZone::overhear, which only detects; nothing is sent;
 //  - a link failure (WifiLinkMonitor, OnLinkFailure): IntraZone::onLinkFailure;
 //    a data packet the MAC gave back (OnDataUndelivered):
-//    InterZone::onDataSendFailure, its packet resent through ResendData.
+//    InterZone::onDataSendFailure, its packet resent through ResendData;
+//  - a shutdown or a crash (#88): the held packets dropped, the cores reset
+//    (InterZone::reset); a start: the internal ants again, from a fresh draw.
 //
 // Parameters (#94): every core::Config field a study varies is an attribute
 // (ZoneRadius, InternalAntPeriod, ...; docs/fidelity.md "Parameters" names
@@ -106,8 +108,10 @@ public:
 protected:
     void DoInitialize() override;
     void DoDispose() override;
-    /// The base cancels every timer on the way down (#305: the purge timer
-    /// with it), so the purge is re-armed when the node starts again.
+    /// The node's lifecycle (#88; fidelity, "A node that leaves and comes
+    /// back"). Down, by either way: ClearState(), and nothing is sent, as
+    /// [W07] has no leaving control. Start: the internal-ant timer again, its
+    /// first tick drawn as at the start of the simulation.
     void DoNodeShutdown() override;
     void DoNodeCrash() override;
     void DoNodeStart() override;
@@ -143,6 +147,10 @@ private:
     /// cannot run with.
     core::Config CoreConfig() const;
     void InternalAntTick();
+    void ScheduleFirstInternalAnt();
+    /// Drops the held packets (through the error callback) and resets the
+    /// cores (InterZone::reset); the base cancels the timers.
+    void ClearState();
     /// Promiscuous receive handler (#5 (s)): frames addressed to other nodes.
     void Overhear(Ptr<NetDevice> device, Ptr<const Packet> frame, uint16_t protocol,
                   const Address& from, const Address& to, NetDevice::PacketType type);
@@ -155,6 +163,9 @@ private:
     void Hold(const Data& data, const core::DataHeader& header);
     void Resume(swarm::core::NodeAddress dest);
     void Discard(swarm::core::NodeAddress dest);
+    /// Takes the packets held for `dest` out of the queue, oldest first.
+    std::vector<Held> TakeHeld(swarm::core::NodeAddress dest);
+    void DropOldest();
     void PurgeWaiting();
     /// With Config::purgeHeldOnExpiry (#305): a timer for the oldest held
     /// packet's expiry, unless one is set; it purges and sets the next.
@@ -164,6 +175,8 @@ private:
     std::unique_ptr<core::InterZone> m_inter;
     std::deque<Held> m_waiting;
     bool m_purgeArmed = false;
+    /// How many times the node went down (ClearState).
+    uint32_t m_life = 0;
     /// Flood re-broadcasts waiting out their jitter (#306), at most
     /// Config::historyCapacity.
     std::size_t m_jitteredBroadcasts = 0;
