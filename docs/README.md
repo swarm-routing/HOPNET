@@ -1,8 +1,3 @@
-<!-- docs/README.md stub. One line per page; every page under docs/ is
-     listed. Delete the rows and groups that do not apply, and this comment.
-     The standard:
-     https://github.com/swarm-routing/.github/blob/main/docs/documentation-standard.md -->
-
 # Documentation map
 
 Where to find things in `docs/`. One directory up: [`README.md`](../README.md)
@@ -17,6 +12,7 @@ and the glossary), [`AGENTS.md`](../AGENTS.md) (build, verify, the rules).
 | [configuration.md](configuration.md) | Every parameter: its default, unit and source. |
 | [fidelity.md](fidelity.md) | What matches the paper, and every deviation. |
 | [roadmap.md](roadmap.md) | The release ladder and each release's exit criteria. |
+| [references.bib](references.bib) | The works this repository relies on. |
 | [adr/](adr/README.md) | The decisions, one file each. |
 
 ## Build and extend
@@ -25,11 +21,13 @@ and the glossary), [`AGENTS.md`](../AGENTS.md) (build, verify, the rules).
 |---|---|
 | [install.md](install.md) | Installing it, per platform and simulator release. |
 | [development.md](development.md) | Building, testing, running and linting it; the CI map. |
-| [Class documentation](https://swarm-routing.github.io/<Project>/api/) | Every public class, port and function. |
+| [Class documentation](https://swarm-routing.github.io/HOPNET/api/) | Every public class, port and function. |
 | [rcapa/](rcapa/README.md) | Regressions: root cause, corrective and preventive actions. |
 
 ## Measure and reproduce
 
 | Page | What it answers |
 |---|---|
-| [benchmarks.md](benchmarks.md) | Every published number: its release, run and seeds. |
+| [anchor-verdict.md](anchor-verdict.md) | Why HOPNET's numbers do not count in comparisons: the pilots against AntHocNet and what the thesis leaves open. |
+| [`results/cells/`](../results/cells/) | The raw cells and verdicts of each recorded campaign, one directory each. |
+| [`tools/bench/campaigns/`](../tools/bench/campaigns/) | The campaign plans: arms, seeds, pins and the rule fixed before the run. |

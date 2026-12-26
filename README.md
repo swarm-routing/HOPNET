@@ -11,13 +11,98 @@
 | Community & docs | [![Colony Arena: HOPNET](https://img.shields.io/badge/Colony%20Arena-project%20page-orange)](https://swarm-routing.github.io/projects/HOPNET/) [![Open RCAPA](https://img.shields.io/github/issues/swarm-routing/HOPNET/rcapa?label=open%20RCAPA&color=blue)](https://github.com/swarm-routing/HOPNET/blob/main/docs/rcapa/README.md) [![Conventional Commits](https://img.shields.io/badge/Conventional%20Commits-1.0.0-yellow)](https://www.conventionalcommits.org) |
 <!-- org-sync:end badges -->
 
-HOPNET (Wang, 2007) as a standalone swarm routing protocol for MANETs: ant-colony routing over routing zones, ants hopping between zones. A simulator-agnostic `core/` plus the ns-3 contrib module `hopnet` on the ns-3 module `swarm-core` ([swarm-adapter-ns3](https://github.com/swarm-routing/swarm-adapter-ns3)).
+HOPNET is a routing protocol for mobile ad hoc networks that combines ant-colony
+routing with zone routing, from [Wang, 2007](https://hdl.handle.net/1993/20935) and its journal version
+([Wang et al., 2009](https://doi.org/10.1016/j.adhoc.2008.06.001)). Each node keeps
+fresh routes to the nodes a few hops away, its zone, and looks for the others only
+when it has data for them. This repository implements it from the thesis, as a
+simulator-free `core/` and the ns-3 module `hopnet` on
+[swarm-adapter-ns3](https://github.com/swarm-routing/swarm-adapter-ns3). It is for
+researchers who study or extend zone-based swarm routing.
 
-**Status: `core/` written, ns-3 module in** ([#5](https://github.com/swarm-routing/HOPNET/issues/5)): the intra-zone half (internal ants, IntraRT, neighbour discovery), the inter-zone half (bordercasting, InterRT, data forwarding) and §4.3's local repair are written and tested, and the ns-3 module `hopnet` carries them out on swarm-core; its anchor against AntHocNet (the thesis's Fig. 5.11) is **not reproduced**: three pre-registered pilot rounds missed their threshold, so it is recorded as a [written infeasibility verdict](docs/anchor-verdict.md) and HOPNET's numbers do not count in comparisons; the delivery smoke at 20 paired seeds ran on 2026-11-24 ([#28](https://github.com/swarm-routing/HOPNET/issues/28)). Every reading follows the [fidelity sheet](docs/fidelity.md). See [AGENTS.md](AGENTS.md) for the plan.
+## Status
 
-**Install:** [docs/install.md](docs/install.md) (the vcpkg port `hopnet-core`, the ns-3 module); the class documentation is built from [docs/api/Doxyfile](docs/api/Doxyfile).
+Released: v0.3.0 (2026-11-29). `core/` and the ns-3 module implement the whole of
+the thesis's chapter 4: routing inside and between zones, and local repair.
 
-**Release status:** the first release, v0.1.0, comes before the comparator gates (maintainer decision 2026-11-10): it has **not** cleared them (org golden rule 6: fidelity sheet, per-PR delivery smoke, anchor). It ships `core/` and `docs/`; the ns-3 module `hopnet` and the anchor are pending, so no number from v0.1.0 counts as a benchmark result. The gated release is proposed as v0.2.0; the ladder is in [docs/roadmap.md](docs/roadmap.md). Releases are cut by [`release.yml`](https://github.com/swarm-routing/HOPNET/blob/main/.github/workflows/release.yml) and listed under [Releases](https://github.com/swarm-routing/HOPNET/releases).
+**Do not use HOPNET's numbers in comparisons.** The thesis's main result, HOPNET
+delivering more than AntHocNet at every network size, is not reproduced: three
+pilot rounds missed the threshold set beforehand
+([docs/anchor-verdict.md](docs/anchor-verdict.md)). The thesis also leaves several
+rules open; each choice made here is in [docs/fidelity.md](docs/fidelity.md). The
+plan: [docs/roadmap.md](docs/roadmap.md).
+
+## Quick start
+
+With Docker, Git and Make on Linux x64:
+
+```bash
+git clone https://github.com/swarm-routing/HOPNET.git
+cd HOPNET
+make swarm-adapter   # clones swarm-adapter-ns3 beside it, at the tag CI builds on
+docker run --rm -v "$PWD:/src/hopnet:ro" -v "$PWD/../swarm-adapter-ns3:/src/swarm-adapter-ns3:ro" \
+    ghcr.io/swarm-routing/ns3-dev:latest-debug \
+    ns3-build-contrib --run "hopnet-example --seed=1" swarm-core=/src/swarm-adapter-ns3 hopnet=/src/hopnet/ns3
+```
+
+This builds the module and simulates a small mobile network. It ends with one
+`##FLOW##` line per flow (packets sent and received) and a `##TOTAL##` line with the
+delivery ratio and the ants sent. The same seed gives the same output.
+
+## How it works
+
+```mermaid
+sequenceDiagram
+    participant S as Source S
+    participant P as Peripheral node P (edge of S's zone)
+    participant D as Destination D (in P's zone)
+    Note over S,D: Inside each zone: internal ants every period
+    S->>P: external forward ant, along S's zone routes
+    Note over P: finds D in its own zone table
+    P->>D: external forward ant
+    D-->>P: backward ant, along the recorded path
+    P-->>S: backward ant: S stores the route S, P, D
+    S->>P: data
+    P->>D: data
+```
+
+**Inside a zone** routing is proactive. Every node floods an ant over its zone at a
+fixed period; the ants leave pheromone, more on faster paths, and the next hop is
+drawn at random, strongly favouring the neighbour with the most. **Between zones** it is reactive. A source sends ants to
+the nodes at the edge of its zone, which look the destination up in their own zones
+or pass the ants on to the edges of theirs.
+
+**When a link breaks** under a packet, the node that noticed holds the packet and
+looks for a way round. It tells the source the new route, or that there is none.
+
+In full: [docs/architecture.md](docs/architecture.md).
+
+## Configuration
+
+- `ZoneRadius` (default 2 hops): the size of a zone; larger zones find more
+  destinations at once and cost more ants.
+- `InternalAntPeriod` (default 2 s): how often each node refreshes its zone.
+- `Evaporation` (default 0.2): how fast older pheromone fades with each ant.
+- `RouteLifetime` (default 3 s): how long an unused route between zones is kept.
+
+```bash
+--ns3::hopnet::RoutingProtocol::ZoneRadius=3
+```
+
+Every parameter, its default and where it comes from:
+[docs/configuration.md](docs/configuration.md).
+
+## Documentation
+
+| Page | What it answers |
+|---|---|
+| [docs/README.md](docs/README.md) | The map of every page. |
+| [docs/architecture.md](docs/architecture.md) | The layers and ports, each class with its file. |
+| [docs/configuration.md](docs/configuration.md) | Every parameter: default, unit, source. |
+| [docs/fidelity.md](docs/fidelity.md) | What matches the paper, and every deviation. |
+| [docs/install.md](docs/install.md) | Installing it: the vcpkg port `hopnet-core` and the ns-3 module. |
+| [Class documentation](https://swarm-routing.github.io/HOPNET/api/) | Every public class, port and function. |
+| [Project page](https://swarm-routing.github.io/projects/HOPNET/) | The project on the org's site. |
 
 <!-- org-sync:begin citing -->
 ## Releases & citing

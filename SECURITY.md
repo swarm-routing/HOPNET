@@ -28,4 +28,19 @@ best-effort basis: expect an acknowledgement within a few days, not an SLA.
 
 ## Verifying what it ships
 
-Nothing is released yet, so there is nothing to verify.
+Every release from v0.1.0 on is built, signed and published by the org's release
+workflow (`swarm-routing/.github` `reusable-release.yml`, called by
+`.github/workflows/release.yml`). It carries `hopnet-X.Y.Z.tar.gz`, `SHA256SUMS`, a
+CycloneDX SBOM (`hopnet-X.Y.Z.cdx.json`) and signed SLSA build provenance
+(`hopnet-X.Y.Z.intoto.jsonl`, and the Sigstore bundle `hopnet-X.Y.Z.sigstore.json`
+for offline checks). To check a download, with the
+[GitHub CLI](https://cli.github.com/):
+
+```bash
+sha256sum -c SHA256SUMS --ignore-missing
+gh attestation verify hopnet-X.Y.Z.tar.gz --repo swarm-routing/HOPNET \
+  --signer-workflow swarm-routing/.github/.github/workflows/reusable-release.yml
+```
+
+The signer is the org's reusable workflow, not this repository, hence
+`--signer-workflow`.
