@@ -594,4 +594,76 @@ void TestNodeReset(Checker& c) {
             "S's first discovery after a restart is a new generation at T");
 }
 
+void TestNodeResetLateAnts(Checker& c) {
+    // #88: an ant from before a restart that arrives after it is taken as a
+    // first one, since the histories went with the node. It is bounded: one
+    // answer per query, a loop-free route, and a newer answer replaces it.
+    const auto last = [](const Net& net, AntType type, NodeAddress to) {
+        Net::Sent found{};
+        for (const auto& s : net.antsOf(type))
+            if (s.to == to && s.ant.target == to) found = s;
+        return found;
+    };
+    const auto simple = [](std::vector<NodeAddress> path) {
+        std::sort(path.begin(), path.end());
+        return std::adjacent_find(path.begin(), path.end()) == path.end();
+    };
+    // No data packet of the last send crossed the same link twice.
+    const auto noLoop = [](const Net& net) {
+        auto hops = net.dataHops;
+        std::sort(hops.begin(), hops.end());
+        return std::adjacent_find(hops.begin(), hops.end()) == hops.end();
+    };
+
+    // The source restarts, and an old answer reaches it: its Path leads over
+    // the link O-U, cut since.
+    for (std::uint64_t seed = 1; seed <= 20; ++seed) {
+        Net net = fig41(seed);
+        net.send(S, T);
+        const Net::Sent old = last(net, AntType::Backward, S);
+        const std::vector<NodeAddress> oldPath = nodesOf(old.ant.path);
+        c.check(old.ant.source == T && oldPath.front() == S && oldPath.back() == T,
+                "T's answer to S");
+        const bool overU = std::find(oldPath.begin(), oldPath.end(), U) != oldPath.end();
+        net.cut(overU ? O : P, overU ? U : R);
+        net.inter(S).reset();
+        net.period();
+        c.check(net.inject(S, old.ant, old.from).routeReady == T &&
+                    net.inter(S).table().find(T, 0.0)->path == oldPath && simple(oldPath),
+                "S takes the old answer after its restart: a loop-free route");
+        net.dataHops.clear();
+        net.send(S, T);
+        c.check(noLoop(net), "and data sent on it over the cut link does not loop");
+
+        net.inter(S).reset();
+        net.inject(S, old.ant, old.from);
+        Ant newer = old.ant;
+        ++newer.seq;
+        net.inject(S, newer, old.from);
+        c.check(net.inter(S).table().find(T, 0.0)->seq == newer.seq &&
+                    net.inject(S, old.ant, old.from).routeReady == kInvalidAddress,
+                "a newer answer replaces it, and the old one does not come back");
+    }
+
+    // The destination restarts, and a copy of an old query reaches it.
+    Net net = fig41();
+    net.send(S, T);
+    const Net::Sent query = last(net, AntType::ExternalForward, T);
+    const std::uint32_t before = net.inter(S).table().find(T, 0.0)->seq;
+    c.check(query.ant.source == S, "S's query to T");
+    net.inter(T).reset();
+    net.period();
+    net.inject(T, query.ant, query.from);
+    const InterRoute* route = net.inter(S).table().find(T, 0.0);
+    c.check(route && route->seq > before && simple(route->path),
+            "T answers the old query after its restart: a loop-free route at S");
+    net.ants.clear();
+    net.inject(T, query.ant, query.from);
+    c.check(net.antsOf(AntType::Backward).empty(), "once: a further copy dies");
+    net.dataHops.clear();
+    const std::size_t delivered = net.delivered.size();
+    net.send(S, T);
+    c.check(net.delivered.size() == delivered + 1 && noLoop(net), "data on that route arrives");
+}
+
 }  // namespace hopnet::core::test
