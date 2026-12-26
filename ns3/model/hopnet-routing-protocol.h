@@ -172,6 +172,8 @@ private:
     std::unique_ptr<core::InterZone> m_inter;
     std::deque<Held> m_waiting;
     bool m_purgeArmed = false;
+    /// How many times the node went down (ClearState).
+    uint32_t m_life = 0;
     /// Flood re-broadcasts waiting out their jitter (#306), at most
     /// Config::historyCapacity.
     std::size_t m_jitteredBroadcasts = 0;

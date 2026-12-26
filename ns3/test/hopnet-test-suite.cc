@@ -57,6 +57,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <string>
@@ -871,6 +872,13 @@ public:
         m_lifecycle.push_back({t, node, op});
         return *this;
     }
+    /// Node `node` crashes inside the AntTx trace of its first internal forward
+    /// ant at or after `t`, and starts `down` seconds later (0: at once, still
+    /// inside the trace).
+    Field& CrashInAntTx(double t, uint32_t node, double down) {
+        m_crashInTx = {t, node, down};
+        return *this;
+    }
     /// Records node `node` at `t` (FieldRun::samples).
     Field& Sample(double t, uint32_t node) {
         m_checkpoints.emplace_back(t, node);
@@ -916,6 +924,7 @@ public:
         InternetStackHelper().AssignStreams(nodes, stream);
 
         m_run = FieldRun{};
+        m_crashArmed = m_crashInTx.has_value();
         m_nodes = nodes;
         m_dst = m_dstIndex >= 0 ? ifs.GetAddress(static_cast<uint32_t>(m_dstIndex))
                                 : Ipv4Address("10.1.0.250");
@@ -999,6 +1008,12 @@ private:
         SwarmLifecycleOp op;
     };
 
+    struct CrashedInTx {
+        double t;
+        uint32_t node;
+        double down;
+    };
+
     static uint32_t Index(const std::string& context) {
         return static_cast<uint32_t>(std::stoul(context));
     }
@@ -1015,6 +1030,16 @@ private:
         ++m_run.antTx[{Index(node), type}];
         m_run.firstAntTx.try_emplace({Index(node), type}, Now());
         Log(node, "tx ant " + std::to_string(type) + (broadcast ? " bcast" : " ucast"));
+        if (type == static_cast<uint8_t>(AntType::InternalForward) && m_crashArmed &&
+            Index(node) == m_crashInTx->node && Simulator::Now() >= Seconds(m_crashInTx->t)) {
+            m_crashArmed = false;
+            Ptr<ns3::hopnet::RoutingProtocol> p = Proto(m_crashInTx->node);
+            p->Crash();
+            if (m_crashInTx->down > 0.0)
+                Simulator::Schedule(Seconds(m_crashInTx->down), [p] { p->Start(); });
+            else
+                p->Start();
+        }
     }
     void ControlRx(std::string node, uint8_t kind, uint32_t) {
         ++m_run.antRx[{Index(node), kind}];
@@ -1088,6 +1113,8 @@ private:
     std::vector<Moved> m_moves;
     std::vector<Restarted> m_restarts;
     std::vector<Operated> m_lifecycle;
+    std::optional<CrashedInTx> m_crashInTx;
+    bool m_crashArmed = false;
     std::vector<std::pair<double, uint32_t>> m_checkpoints;
 
     FieldRun m_run;
@@ -1346,9 +1373,9 @@ private:
 };
 
 /// #305, PurgeHeldOnExpiry across a restart: node 0 holds a packet from 3.0 s
-/// (its expiry timer set for 4.0 s), shuts down at 3.2 s (the base cancels
-/// every timer) and starts at 3.3 s, then holds another at 3.5 s. Each still
-/// goes at its own expiry.
+/// (its expiry timer set for 4.0 s), shuts down at 3.2 s, which drops the
+/// packet (#88) and cancels every timer, and starts at 3.3 s, then holds
+/// another at 3.5 s, which goes at its own expiry.
 class HeldPurgeRestartTestCase : public TestCase {
 public:
     HeldPurgeRestartTestCase()
@@ -1425,6 +1452,36 @@ private:
                                           "node 2 is silent while down: " << line);
                 }
             }
+        }
+    }
+};
+
+/// #88: a trace callback takes the node down in the middle of its internal-ant
+/// tick, and starts it at once or later. One chain of ticks goes on: after the
+/// restart the node's ants are exactly a period apart.
+class CrashInsideTickTestCase : public TestCase {
+public:
+    CrashInsideTickTestCase()
+        : TestCase("lifecycle: a crash inside an internal-ant tick leaves one chain (#88)") {}
+
+private:
+    void DoRun() override {
+        for (const double down : {0.0, 0.5}) {
+            Field f({{0, 0, 0}});  // alone, so every ant is its own
+            f.Flow(0, -1, 1.0, 1.0, 1).CrashInAntTx(4.0, 0, down);
+            FieldRun r;
+            HOPNET_RUN_TWICE(f, 1, 20.0, r);
+            std::vector<int64_t> at;  // the internal ants of node 0, from the crash on
+            for (const std::string& line : r.trace) {
+                const int64_t t = std::stoll(line);
+                if (line.find(" n0 tx ant 0") != std::string::npos &&
+                    t >= Seconds(4.0).GetNanoSeconds())
+                    at.push_back(t);
+            }
+            NS_TEST_ASSERT_MSG_GT(at.size(), 6u, "ants after the restart");
+            for (std::size_t i = 2; i < at.size(); ++i)  // at[0]: the crash; at[1]: the start's
+                NS_TEST_EXPECT_MSG_EQ(at[i] - at[i - 1], Seconds(2.0).GetNanoSeconds(),
+                                      "one chain, down " << down << " s, ant " << i);
         }
     }
 };
@@ -1586,6 +1643,7 @@ public:
         AddTestCase(new HeldQueueBoundsTestCase, TestCase::Duration::QUICK);
         AddTestCase(new HeldPurgeRestartTestCase, TestCase::Duration::QUICK);
         AddTestCase(new RelayRestartTestCase, TestCase::Duration::QUICK);
+        AddTestCase(new CrashInsideTickTestCase, TestCase::Duration::QUICK);
         AddTestCase(new DownNodeIgnoresFramesTestCase, TestCase::Duration::QUICK);
         AddTestCase(new ResumeOnZoneRouteTestCase, TestCase::Duration::QUICK);
         AddTestCase(new DiamondDiscoveryTestCase, TestCase::Duration::QUICK);

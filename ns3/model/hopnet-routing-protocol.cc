@@ -322,7 +322,9 @@ void RoutingProtocol::DoNodeStart() {
 
 void RoutingProtocol::ClearState() {
     // The base cancels every timer right after this (GoDown), so what counts
-    // or flags a pending one starts over.
+    // or flags a pending one starts over, and a tick under way is the last of
+    // its chain (InternalAntTick).
+    ++m_life;
     m_purgeArmed = false;
     m_jitteredBroadcasts = 0;
     std::deque<Held> held;
@@ -353,7 +355,11 @@ uint32_t RoutingProtocol::InterRtRecords() const {
 
 void RoutingProtocol::InternalAntTick() {
     if (!m_intra) return;
+    const uint32_t life = m_life;
     SendAnt(m_intra->onInternalAntTimer());
+    // AntTx runs inside SendAnt: a callback that takes the node down there ends
+    // this chain, and DoNodeStart begins the next one.
+    if (life != m_life) return;
     PurgeWaiting();
     Timers().schedule(m_intra->config().internalAntPeriod, [this] { InternalAntTick(); });
 }
