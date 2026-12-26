@@ -17,8 +17,8 @@ The rule fixed in the plan holds for all three arms: in both cells dPDR's 95 % C
 zero and dNRL's does not lie above it. Each switch passes alone and together with the other, so the
 rule recommends both to the maintainer as defaults.
 
-A pass means no harm on delivery or load was found, not a gain. `expiry` shows no difference, as the
-plan expected. The small `static-mesh` gain of `resume` is an observation: the plan fixed no correction
+A pass means no harm on delivery or load was found, not a gain. For `expiry` no
+statistically significant difference was detected, as the plan expected. The small `static-mesh` gain of `resume` is an observation: the plan fixed no correction
 for several comparisons. The delay column decides nothing, as the plan says.
 
 Both switches stay off by default until the maintainer decides ([W07] describes neither;
