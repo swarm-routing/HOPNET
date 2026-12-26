@@ -353,6 +353,10 @@ uint32_t RoutingProtocol::InterRtRecords() const {
     return m_inter ? static_cast<uint32_t>(m_inter->table().size()) : 0;
 }
 
+uint32_t RoutingProtocol::QueriesDetected() const {
+    return m_inter ? static_cast<uint32_t>(m_inter->detections()) : 0;
+}
+
 void RoutingProtocol::InternalAntTick() {
     if (!m_intra) return;
     const uint32_t life = m_life;
@@ -365,9 +369,11 @@ void RoutingProtocol::InternalAntTick() {
 }
 
 void RoutingProtocol::SendAnt(const swarm::core::RouteDecision<core::Ant>& d) {
+    const uint32_t life = m_life;
     if (d.message && (d.action == RouteAction::Unicast || d.action == RouteAction::Broadcast)) {
         m_antTx(static_cast<uint8_t>(d.message->type), d.action == RouteAction::Broadcast);
     }
+    if (life != m_life) return;  // AntTx took the node down: this ant went with it
     Execute(d, [](const core::Ant& a) { return MakeAntPacket(a); });
 }
 
@@ -651,7 +657,9 @@ void RoutingProtocol::Overhear(Ptr<NetDevice> /*device*/, Ptr<const Packet> fram
     if (udp.GetSourcePort() != kHopnetPort || udp.GetDestinationPort() != kHopnetPort) return;
     const auto ant = DecodeAntPacket(q, kDefaults.maxPathLength);
     if (!ant) return;
+    const uint32_t life = m_life;
     m_antOverheard(static_cast<uint8_t>(ant->type));
+    if (life != m_life) return;  // the callback took the node down
     m_inter->overhear(*ant);
 }
 

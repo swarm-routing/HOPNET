@@ -92,6 +92,8 @@ public:
     /// IntraRT cells and InterRT records this node holds.
     uint32_t IntraRtCells() const;
     uint32_t InterRtRecords() const;
+    /// Queries this node remembers having detected (InterZone::detections).
+    uint32_t QueriesDetected() const;
     /// Config::deterministicMath of the running core (false before it starts).
     bool CoreDeterministicMath() const;
 
@@ -112,6 +114,11 @@ protected:
     /// back"). Down, by either way: ClearState(), and nothing is sent, as
     /// [W07] has no leaving control. Start: the internal-ant timer again, its
     /// first tick drawn as at the start of the simulation.
+    ///
+    /// Crash() and Shutdown() drop the held packets, whose error callbacks may
+    /// call back in. A Start() from there is undone when they finish, up to the
+    /// swarm-adapter-ns3 release with swarm-routing/swarm-adapter-ns3#382,
+    /// which runs it afterwards: call Start() after they return.
     void DoNodeShutdown() override;
     void DoNodeCrash() override;
     void DoNodeStart() override;

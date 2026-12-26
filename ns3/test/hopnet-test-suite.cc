@@ -779,6 +779,7 @@ struct Checkpoint {
     uint32_t waiting = 0;  ///< Waiting()
     uint32_t interRt = 0;  ///< InterRtRecords()
     uint32_t cells = 0;    ///< IntraRtCells()
+    uint32_t queries = 0;  ///< QueriesDetected()
     uint64_t drops = 0;    ///< the node's routeErrorDrops so far
 };
 
@@ -891,6 +892,12 @@ public:
         m_crashIn = {0.0, node, kInDecision, -1.0};
         return *this;
     }
+    /// Node `node` crashes for good inside the AntOverheard trace of the first
+    /// external forward ant it overhears.
+    Field& CrashInAntOverheard(uint32_t node) {
+        m_crashIn = {0.0, node, kInOverheard, -1.0};
+        return *this;
+    }
     /// Shuts node `node` down before the simulation runs.
     Field& ShutdownBeforeRun(uint32_t node) {
         m_downBeforeRun = node;
@@ -955,6 +962,7 @@ public:
             Ptr<ns3::hopnet::RoutingProtocol> p = Proto(i);
             p->TraceConnect("AntTx", ctx, MakeCallback(&Field::AntTx, this));
             p->TraceConnect("ControlRx", ctx, MakeCallback(&Field::ControlRx, this));
+            p->TraceConnect("AntOverheard", ctx, MakeCallback(&Field::AntOverheard, this));
             p->TraceConnect("DataDecision", ctx, MakeCallback(&Field::DataDecision, this));
             p->TraceConnect("RouteChanged", ctx, MakeCallback(&Field::RouteChanged, this));
             Ptr<Ipv4L3Protocol> l3 = nodes.Get(i)->GetObject<Ipv4L3Protocol>();
@@ -986,6 +994,7 @@ public:
             Simulator::Schedule(Seconds(t), [this, t, node] {
                 m_run.samples[{t, node}] = {Proto(node)->Waiting(), Proto(node)->InterRtRecords(),
                                             Proto(node)->IntraRtCells(),
+                                            Proto(node)->QueriesDetected(),
                                             m_run.routeErrorDrops[node]};
             });
         }
@@ -1028,10 +1037,11 @@ private:
 
     static constexpr int kInDrop = -1;
     static constexpr int kInDecision = -2;
+    static constexpr int kInOverheard = -3;
     struct CrashedIn {
         double t;
         uint32_t node;
-        int where;  ///< an ant's type (AntTx), kInDrop or kInDecision
+        int where;  ///< an ant's type (AntTx), or one of the kIn* above
         double down;
     };
 
@@ -1070,6 +1080,10 @@ private:
         ++m_run.antRx[{Index(node), kind}];
         m_run.firstAntRx.try_emplace({Index(node), kind}, Now());
         Log(node, "rx ant " + std::to_string(kind));
+    }
+    void AntOverheard(std::string node, uint8_t type) {
+        if (type == static_cast<uint8_t>(AntType::ExternalForward))
+            MaybeCrash(Index(node), kInOverheard);
     }
     void DataDecision(std::string node, Ipv4Address dest, swarm::core::RouteAction a) {
         const int action = static_cast<int>(a);
@@ -1594,6 +1608,47 @@ private:
     }
 };
 
+/// #88: what a node was doing when a trace callback crashed it is not finished
+/// by the restarted node, nor added to the state it lost.
+class NothingCarriedOverTestCase : public TestCase {
+public:
+    NothingCarriedOverTestCase()
+        : TestCase("lifecycle: an ant in hand at a crash is neither sent nor remembered (#88)") {}
+
+private:
+    void DoRun() override {
+        // Node 0 crashes and starts again inside the AntTx of an ant: node 1
+        // hears nothing until node 0's next one.
+        Field pair({{0, 0, 0}, {200, 0, 0}});
+        pair.Flow(0, -1, 1.0, 1.0, 1).CrashInAntTx(4.0, 0, AntType::InternalForward, 0.0);
+        FieldRun r;
+        HOPNET_RUN_TWICE(pair, 1, 12.0, r);
+        int sent = 0;       // node 0's ants from the crash on
+        int heardOld = 0;   // node 1's receptions between the first two of them
+        int heardNext = 0;  // and after the second
+        for (const std::string& line : r.trace) {
+            if (std::stoll(line) < Seconds(4.0).GetNanoSeconds()) continue;
+            if (line.find(" n0 tx ant ") != std::string::npos) ++sent;
+            if (line.find(" n1 rx ant ") != std::string::npos) ++(sent == 1 ? heardOld : heardNext);
+        }
+        NS_TEST_EXPECT_MSG_GT(sent, 1, "node 0 sends again after the restart");
+        NS_TEST_EXPECT_MSG_EQ(heardOld, 0, "the ant from before the restart is not sent");
+        NS_TEST_EXPECT_MSG_GT(heardNext, 0, "the next one is");
+
+        // Node 5, in range of nodes 0 and 1, overhears node 0's discovery.
+        for (const bool crash : {false, true}) {
+            Field f({{0, 0, 0}, {200, 0, 0}, {400, 0, 0}, {600, 0, 0}, {800, 0, 0}, {100, 100, 0}});
+            f.Flow(0, 4, 5.0, 0.1, 1).Sample(6.9, 5);
+            if (crash) f.CrashInAntOverheard(5);
+            HOPNET_RUN_TWICE(f, 1, 7.0, r);
+            if (crash)
+                NS_TEST_EXPECT_MSG_EQ((r.samples[{6.9, 5}].queries), 0u, "forgotten by a crash");
+            else
+                NS_TEST_EXPECT_MSG_GT((r.samples[{6.9, 5}].queries), 0u, "remembered otherwise");
+        }
+    }
+};
+
 /// #88: the protocol alone is shut down (its radio and interfaces stay up), so
 /// frames still reach node 1 of the chain 0-1-2: it routes no data packet and
 /// learns no route from them.
@@ -1754,6 +1809,7 @@ public:
         AddTestCase(new CrashInsideTickTestCase, TestCase::Duration::QUICK);
         AddTestCase(new DownBeforeRunTestCase, TestCase::Duration::QUICK);
         AddTestCase(new CrashInsideCallbackTestCase, TestCase::Duration::QUICK);
+        AddTestCase(new NothingCarriedOverTestCase, TestCase::Duration::QUICK);
         AddTestCase(new DownNodeIgnoresFramesTestCase, TestCase::Duration::QUICK);
         AddTestCase(new ResumeOnZoneRouteTestCase, TestCase::Duration::QUICK);
         AddTestCase(new DiamondDiscoveryTestCase, TestCase::Duration::QUICK);
