@@ -372,6 +372,13 @@ void RoutingProtocol::SendAnt(const swarm::core::RouteDecision<core::Ant>& d) {
 }
 
 void RoutingProtocol::Process(const core::Outcome& o, Data* data, core::DataHeader* header) {
+    if (IsDown()) {
+        // A trace the core reports to took the node down inside the call that
+        // gave `o`. SwarmRoutingBase::ForwardData does not check for that
+        // itself (swarm-routing/swarm-adapter-ns3#381).
+        if (data) DropData(*data);
+        return;
+    }
     bool handled = false;  // a call decides once about the packet in hand
     const uint32_t life = m_life;
     for (const auto& d : o.decisions) {

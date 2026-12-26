@@ -885,6 +885,12 @@ public:
         m_crashIn = {0.0, node, kInDrop, -1.0};
         return *this;
     }
+    /// Node `node` crashes for good inside the DataDecision trace of the first
+    /// data packet it decides about.
+    Field& CrashInDataDecision(uint32_t node) {
+        m_crashIn = {0.0, node, kInDecision, -1.0};
+        return *this;
+    }
     /// Shuts node `node` down before the simulation runs.
     Field& ShutdownBeforeRun(uint32_t node) {
         m_downBeforeRun = node;
@@ -1021,10 +1027,11 @@ private:
     };
 
     static constexpr int kInDrop = -1;
+    static constexpr int kInDecision = -2;
     struct CrashedIn {
         double t;
         uint32_t node;
-        int where;  ///< an ant's type (AntTx), or kInDrop
+        int where;  ///< an ant's type (AntTx), kInDrop or kInDecision
         double down;
     };
 
@@ -1071,6 +1078,7 @@ private:
         std::ostringstream os;
         os << "data " << action << " to " << dest;
         Log(node, os.str());
+        MaybeCrash(Index(node), kInDecision);
     }
     void RouteChanged(std::string node, Ipv4Address dest, Ipv4Address, bool added) {
         if (Index(node) == m_src && dest == m_dst) m_run.srcRoutes.emplace_back(Now(), added);
@@ -1575,6 +1583,14 @@ private:
         Field discovery(chain);
         discovery.Flow(0, 4, 5.0, 0.1, 1).CrashInAntTx(5.0, 0, AntType::ExternalForward);
         Check(discovery, 9.0, 0, 1, "discovery");
+        // Node 2 is in node 0's zone, so the first decision is to send.
+        Field decided(chain);
+        decided.Flow(0, 2, 5.0, 0.1, 1).CrashInDataDecision(0);
+        Check(decided, 9.0, 0, 1, "the decision to send");
+        FieldRun r;
+        HOPNET_RUN_TWICE(decided, 1, 9.0, r);
+        NS_TEST_EXPECT_MSG_EQ(r.srcRoutesSent.size(), 0u, "a node that is down sends no data");
+        NS_TEST_EXPECT_MSG_EQ(r.received, 0u, "and none arrives");
     }
 };
 
