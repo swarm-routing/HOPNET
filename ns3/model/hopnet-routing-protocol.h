@@ -116,9 +116,10 @@ protected:
     /// first tick drawn as at the start of the simulation.
     ///
     /// Crash() and Shutdown() drop the held packets, whose error callbacks may
-    /// call back in. A Start() from there is undone when they finish, up to the
-    /// swarm-adapter-ns3 release with swarm-routing/swarm-adapter-ns3#382,
-    /// which runs it afterwards: call Start() after they return.
+    /// call back in. A Start() from there is undone when they finish, in every
+    /// swarm-adapter-ns3 release up to v2.2.4: call Start() after they return.
+    /// The first release with swarm-routing/swarm-adapter-ns3#382 (not out yet)
+    /// runs such a Start() once they are done.
     void DoNodeShutdown() override;
     void DoNodeCrash() override;
     void DoNodeStart() override;
