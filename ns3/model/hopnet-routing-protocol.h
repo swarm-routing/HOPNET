@@ -163,6 +163,9 @@ private:
     void Hold(const Data& data, const core::DataHeader& header);
     void Resume(swarm::core::NodeAddress dest);
     void Discard(swarm::core::NodeAddress dest);
+    /// Takes the packets held for `dest` out of the queue, oldest first.
+    std::vector<Held> TakeHeld(swarm::core::NodeAddress dest);
+    void DropOldest();
     void PurgeWaiting();
     /// With Config::purgeHeldOnExpiry (#305): a timer for the oldest held
     /// packet's expiry, unless one is set; it purges and sets the next.
