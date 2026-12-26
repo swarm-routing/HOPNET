@@ -144,6 +144,8 @@ public:
     /// forwards, never touches a table; nothing with Config::queryOverhearing
     /// or Config::queryDetection off. Not reported to the observer.
     void overhear(const Ant& ant);
+    /// Queries detected and still remembered (#5 (q), (s)).
+    std::size_t detections() const { return detected_.size(); }
 
     /// The query-processing delay of (source, seq) is over (#5 (t)): the
     /// waiting bordercast goes out, without the peripheral nodes learned in
