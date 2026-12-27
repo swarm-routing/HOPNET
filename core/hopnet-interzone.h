@@ -134,11 +134,23 @@ public:
 
     /// The wait of repair `repairId` (Outcome::repairId) for `dest` is over: if
     /// no backward ant came, every source of the packets buffered for it gets
-    /// an error ant, and the packets are discarded (DiscardPending). Nothing
+    /// an error ant, and the packets are discarded (DiscardPending, for the
+    /// held packets discards() names). What stays is offered to resume()
+    /// (Outcome::routeReady) if `dest` is inside the zone by then: with
+    /// Config::resumeOnZoneRoute, the signal held back during the repair. Nothing
     /// when that repair already ended, a later one for `dest` included. The
     /// caller's timer says when: the clock is not read, since a simulator's
     /// rounded timer can fire just before the wait computed in doubles (#362).
     Outcome onRepairTimeout(NodeAddress dest, std::uint64_t repairId);
+    /// Whether DiscardPending(dest) takes a held packet with this header: those
+    /// for `dest` that a neighbour sent here. This node's own waits for its
+    /// discovery, not for the repair, and stays (#386, a repo choice: [W07] is
+    /// silent). Own = its Source, and not yet travelled: one that came back, or
+    /// claims this Source, travelled at least a hop (routeData refuses 0).
+    bool discards(const DataHeader& header, NodeAddress dest) const {
+        return header.destination == dest &&
+               (header.source != intra_.self() || header.travelled > 0);
+    }
 
     /// An ant this node overheard, addressed to another node (the adapter's
     /// promiscuous reception, #5 (s)): an external forward ant's query is
