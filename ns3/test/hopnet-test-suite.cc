@@ -886,10 +886,16 @@ public:
         m_crashIn = {0.0, node, kInDrop, -1.0};
         return *this;
     }
-    /// Node `node` crashes for good inside the DataDecision trace of the first
-    /// data packet it decides about.
-    Field& CrashInDataDecision(uint32_t node) {
-        m_crashIn = {0.0, node, kInDecision, -1.0};
+    /// Node `node` crashes inside the DataDecision trace of the first data
+    /// packet it decides about; `down` as in CrashInAntTx.
+    Field& CrashInDataDecision(uint32_t node, double down = -1.0) {
+        m_crashIn = {0.0, node, kInDecision, down};
+        return *this;
+    }
+    /// Node `node` crashes and starts again inside the ControlTx trace, which
+    /// the core reports before the ant is sent, of the first ant from `t` on.
+    Field& CrashInControlTx(double t, uint32_t node) {
+        m_crashIn = {t, node, kInControlTx, 0.0};
         return *this;
     }
     /// Node `node` crashes for good inside the AntOverheard trace of the first
@@ -961,6 +967,7 @@ public:
             const std::string ctx = std::to_string(i);
             Ptr<ns3::hopnet::RoutingProtocol> p = Proto(i);
             p->TraceConnect("AntTx", ctx, MakeCallback(&Field::AntTx, this));
+            p->TraceConnect("ControlTx", ctx, MakeCallback(&Field::ControlTx, this));
             p->TraceConnect("ControlRx", ctx, MakeCallback(&Field::ControlRx, this));
             p->TraceConnect("AntOverheard", ctx, MakeCallback(&Field::AntOverheard, this));
             p->TraceConnect("DataDecision", ctx, MakeCallback(&Field::DataDecision, this));
@@ -1038,6 +1045,7 @@ private:
     static constexpr int kInDrop = -1;
     static constexpr int kInDecision = -2;
     static constexpr int kInOverheard = -3;
+    static constexpr int kInControlTx = -4;
     struct CrashedIn {
         double t;
         uint32_t node;
@@ -1075,6 +1083,9 @@ private:
         m_run.firstAntTx.try_emplace({Index(node), type}, Now());
         Log(node, "tx ant " + std::to_string(type) + (broadcast ? " bcast" : " ucast"));
         MaybeCrash(Index(node), type);
+    }
+    void ControlTx(std::string node, uint8_t, bool, uint32_t) {
+        MaybeCrash(Index(node), kInControlTx);
     }
     void ControlRx(std::string node, uint8_t kind, uint32_t) {
         ++m_run.antRx[{Index(node), kind}];
@@ -1597,14 +1608,23 @@ private:
         Field discovery(chain);
         discovery.Flow(0, 4, 5.0, 0.1, 1).CrashInAntTx(5.0, 0, AntType::ExternalForward);
         Check(discovery, 9.0, 0, 1, "discovery");
-        // Node 2 is in node 0's zone, so the first decision is to send.
-        Field decided(chain);
-        decided.Flow(0, 2, 5.0, 0.1, 1).CrashInDataDecision(0);
-        Check(decided, 9.0, 0, 1, "the decision to send");
-        FieldRun r;
-        HOPNET_RUN_TWICE(decided, 1, 9.0, r);
-        NS_TEST_EXPECT_MSG_EQ(r.srcRoutesSent.size(), 0u, "a node that is down sends no data");
-        NS_TEST_EXPECT_MSG_EQ(r.received, 0u, "and none arrives");
+        // The first decision is to send to node 2, which is in node 0's zone,
+        // and to hold for node 4, which is not. For good, or started again.
+        for (const double down : {-1.0, 0.0}) {
+            Field decided(chain);
+            decided.Flow(0, 2, 5.0, 0.1, 1).CrashInDataDecision(0, down);
+            Check(decided, 9.0, 0, 1, "the decision to send");
+            FieldRun r;
+            HOPNET_RUN_TWICE(decided, 1, 9.0, r);
+            NS_TEST_EXPECT_MSG_EQ(r.srcRoutesSent.size(), 0u, "a crashed node's data is not sent");
+            NS_TEST_EXPECT_MSG_EQ(r.received, 0u, "and none arrives");
+            Field queued(chain);
+            queued.Flow(0, 4, 5.0, 0.1, 1).CrashInDataDecision(0, down).Sample(5.1, 0);
+            Check(queued, 9.0, 0, 1, "the decision to hold");
+            HOPNET_RUN_TWICE(queued, 1, 9.0, r);
+            NS_TEST_EXPECT_MSG_EQ((r.samples[{5.1, 0}].waiting), 0u, "nothing held after it");
+            NS_TEST_EXPECT_MSG_EQ((r.samples[{5.1, 0}].drops), 1u, "but dropped at once");
+        }
     }
 };
 
@@ -1634,6 +1654,28 @@ private:
         NS_TEST_EXPECT_MSG_GT(sent, 1, "node 0 sends again after the restart");
         NS_TEST_EXPECT_MSG_EQ(heardOld, 0, "the ant from before the restart is not sent");
         NS_TEST_EXPECT_MSG_GT(heardNext, 0, "the next one is");
+
+        // The same inside the core's own report of the ant, before AntTx. The
+        // nodes are out of range, so each ant is of its node's own tick.
+        Field apart({{0, 0, 0}, {5000, 0, 0}});
+        apart.Flow(0, -1, 1.0, 1.0, 1);
+        FieldRun plain;
+        HOPNET_RUN_TWICE(apart, 1, 12.0, plain);
+        apart.CrashInControlTx(4.0, 0);
+        HOPNET_RUN_TWICE(apart, 1, 12.0, r);
+        const auto antsFrom4 = [](const FieldRun& run) {
+            std::vector<std::string> ants;
+            for (const std::string& line : run.trace)
+                if (std::stoll(line) >= Seconds(4.0).GetNanoSeconds() &&
+                    line.find(" n0 tx ant ") != std::string::npos)
+                    ants.push_back(line);
+            return ants;
+        };
+        const auto before = antsFrom4(plain);
+        const auto after = antsFrom4(r);
+        NS_TEST_ASSERT_MSG_GT(before.size(), 1u, "node 0 sends ants after 4 s");
+        NS_TEST_ASSERT_MSG_GT(after.size(), 1u, "and after the restart");
+        NS_TEST_EXPECT_MSG_NE(after.front(), before.front(), "but not the one in hand");
 
         // Node 5, in range of nodes 0 and 1, overhears node 0's discovery.
         for (const bool crash : {false, true}) {

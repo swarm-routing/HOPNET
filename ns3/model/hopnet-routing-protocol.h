@@ -162,9 +162,14 @@ private:
     /// Promiscuous receive handler (#5 (s)): frames addressed to other nodes.
     void Overhear(Ptr<NetDevice> device, Ptr<const Packet> frame, uint16_t protocol,
                   const Address& from, const Address& to, NetDevice::PacketType type);
-    /// Carries out `o`. With `data`, the data decisions are about that packet
-    /// and `header` is its DataHeader as the call left it.
-    void Process(const core::Outcome& o, Data* data, core::DataHeader* header);
+    /// Runs `call`, a call into the core that gives an Outcome, and carries
+    /// the outcome out. With `data`, the data decisions are about that packet
+    /// and `header` is its DataHeader, which the call may change.
+    template <class Call>
+    void Handle(Call call, Data* data = nullptr, core::DataHeader* header = nullptr);
+    /// Carries out `o`; `life` is m_life from before the call that gave it. If
+    /// the node went down since, `o` is refused and `data` dropped.
+    void Process(const core::Outcome& o, uint32_t life, Data* data, core::DataHeader* header);
     void SendAnt(const swarm::core::RouteDecision<::hopnet::core::Ant>& d);
     void SendData(const Data& data, const core::DataHeader& header, Ipv4Address next);
     void DropData(const Data& data);

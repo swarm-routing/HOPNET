@@ -359,11 +359,14 @@ uint32_t RoutingProtocol::QueriesDetected() const {
 
 void RoutingProtocol::InternalAntTick() {
     if (!m_intra) return;
+    // Each step runs callbacks (the core's traces, AntTx, a dropped packet's
+    // error callback): one that takes the node down ends this chain, and
+    // DoNodeStart begins the next one.
     const uint32_t life = m_life;
-    SendAnt(m_intra->onInternalAntTimer());
+    const auto ant = m_intra->onInternalAntTimer();
+    if (life != m_life) return;
+    SendAnt(ant);
     PurgeWaiting();
-    // Both run callbacks (AntTx, a dropped packet's error callback): one that
-    // takes the node down ends this chain, and DoNodeStart begins the next one.
     if (life != m_life) return;
     Timers().schedule(m_intra->config().internalAntPeriod, [this] { InternalAntTick(); });
 }
@@ -377,16 +380,24 @@ void RoutingProtocol::SendAnt(const swarm::core::RouteDecision<core::Ant>& d) {
     Execute(d, [](const core::Ant& a) { return MakeAntPacket(a); });
 }
 
-void RoutingProtocol::Process(const core::Outcome& o, Data* data, core::DataHeader* header) {
-    if (IsDown()) {
+template <class Call>
+void RoutingProtocol::Handle(Call call, Data* data, core::DataHeader* header) {
+    const uint32_t life = m_life;
+    const core::Outcome o = call();
+    Process(o, life, data, header);
+}
+
+void RoutingProtocol::Process(const core::Outcome& o, uint32_t life, Data* data,
+                              core::DataHeader* header) {
+    if (IsDown() || life != m_life) {
         // A trace the core reports to took the node down inside the call that
-        // gave `o`. SwarmRoutingBase::ForwardData does not check for that
-        // itself (swarm-routing/swarm-adapter-ns3#381).
+        // gave `o`, and may have started it again: `o` is of the state it
+        // lost. SwarmRoutingBase::ForwardData does not check for a node that
+        // is down itself (swarm-routing/swarm-adapter-ns3#381).
         if (data) DropData(*data);
         return;
     }
     bool handled = false;  // a call decides once about the packet in hand
-    const uint32_t life = m_life;
     for (const auto& d : o.decisions) {
         if (life != m_life) break;
         switch (d.action) {
@@ -450,14 +461,14 @@ void RoutingProtocol::Process(const core::Outcome& o, Data* data, core::DataHead
     if (o.repairFor != swarm::core::kInvalidAddress) {
         const swarm::core::NodeAddress dest = o.repairFor;
         Timers().schedule(o.repairWait, [this, dest] {
-            if (m_inter) Process(m_inter->onRepairTimeout(dest), nullptr, nullptr);
+            if (m_inter) Handle([&] { return m_inter->onRepairTimeout(dest); });
         });
     }
     if (o.querySource != swarm::core::kInvalidAddress) {  // #5 (t)
         const swarm::core::NodeAddress source = o.querySource;
         const uint32_t seq = o.querySeq;
         Timers().schedule(o.queryWait, [this, source, seq] {
-            if (m_inter) Process(m_inter->onQueryDelay(source, seq), nullptr, nullptr);
+            if (m_inter) Handle([&] { return m_inter->onQueryDelay(source, seq); });
         });
     }
     if (o.routeReady != swarm::core::kInvalidAddress) Resume(o.routeReady);
@@ -534,7 +545,7 @@ void RoutingProtocol::Resume(swarm::core::NodeAddress dest) {
             continue;
         }
         if (!m_inter) return;
-        Process(m_inter->resume(*h.header), &h.data, h.header.get());
+        Handle([&] { return m_inter->resume(*h.header); }, &h.data, h.header.get());
     }
 }
 
@@ -607,7 +618,7 @@ bool RoutingProtocol::RouteInput(Ptr<const Packet> p, const Ipv4Header& header,
         h.source = ToNodeAddress(MainAddress());
         h.destination = ToNodeAddress(dst);
         Data d{p, own, ucb, lcb, ecb, static_cast<uint32_t>(iif)};
-        Process(m_inter->routeData(h, swarm::core::kInvalidAddress), &d, &h);
+        Handle([&] { return m_inter->routeData(h, swarm::core::kInvalidAddress); }, &d, &h);
         return true;
     }
     // From a neighbour: the payload carries the DataHeader.
@@ -625,7 +636,7 @@ bool RoutingProtocol::RouteInput(Ptr<const Packet> p, const Ipv4Header& header,
            lcb,
            ecb,
            static_cast<uint32_t>(iif)};
-    Process(m_inter->routeData(h, ToNodeAddress(prev)), &d, &h);
+    Handle([&] { return m_inter->routeData(h, ToNodeAddress(prev)); }, &d, &h);
     return true;
 }
 
@@ -636,7 +647,7 @@ void RoutingProtocol::RecvControl(Ptr<Packet> p, Ipv4Address from, Ipv4Address /
         NS_LOG_DEBUG("dropped a malformed ant from " << from);
         return;
     }
-    Process(m_inter->onReceive(*ant, ToNodeAddress(from)), nullptr, nullptr);
+    Handle([&] { return m_inter->onReceive(*ant, ToNodeAddress(from)); });
 }
 
 void RoutingProtocol::Overhear(Ptr<NetDevice> /*device*/, Ptr<const Packet> frame,
@@ -677,7 +688,7 @@ void RoutingProtocol::OnDataUndelivered(Ptr<const Packet> p, const Ipv4Header& h
     if (!lead) return;
     core::DataHeader h = lead->header;
     Data d{StripDataHeader(p, header.GetProtocol(), lead->size), header, {}, {}, {}, 0};
-    Process(m_inter->onDataSendFailure(h, ToNodeAddress(failedNext)), &d, &h);
+    Handle([&] { return m_inter->onDataSendFailure(h, ToNodeAddress(failedNext)); }, &d, &h);
 }
 
 }  // namespace hopnet
