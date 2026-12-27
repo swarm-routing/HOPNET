@@ -167,7 +167,7 @@ private:
                 break;
             case RouteAction::DiscardPending:
                 std::erase_if(waiting_,
-                              [&](const Held& w) { return w.header.destination == d.nextHop; });
+                              [&](const Held& w) { return inter_.discards(w.header, d.nextHop); });
                 break;
             default:
                 break;
@@ -176,8 +176,9 @@ private:
         if (o.repairFor != kInvalidAddress) {
             ++repairsStarted;
             const NodeAddress dest = o.repairFor;
-            p_.timers().schedule(o.repairWait,
-                                 [this, dest] { process(inter_.onRepairTimeout(dest), nullptr); });
+            p_.timers().schedule(o.repairWait, [this, dest, id = o.repairId] {
+                process(inter_.onRepairTimeout(dest, id), nullptr);
+            });
         }
         if (o.querySource != kInvalidAddress) {  // #5 (t)
             const NodeAddress source = o.querySource;

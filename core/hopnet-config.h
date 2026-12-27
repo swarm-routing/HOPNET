@@ -100,11 +100,12 @@ struct Config {
     Time repairBufferTimeout = 3.0;
 
     /// The adapter drops a held packet when its repairBufferTimeout expires,
-    /// by a timer for the oldest one (#305). false (the default) = at the next
-    /// Hold, Resume or internal-ant tick after it: a packet is never sent
-    /// after its timeout, but stays held (and counted) up to
-    /// repairBufferTimeout + internalAntPeriod. Fidelity "Local-repair buffer".
-    bool purgeHeldOnExpiry = false;
+    /// by a timer for the oldest one (#305); on by default since its A/B
+    /// (maintainer decision 2026-12-25). false = at the next Hold, Resume or
+    /// internal-ant tick after it: a packet is never sent after its timeout,
+    /// but stays held (and counted) up to repairBufferTimeout +
+    /// internalAntPeriod. Fidelity "Local-repair buffer".
+    bool purgeHeldOnExpiry = true;
 
     /// Query control of route discovery: (b)'s skip rule (fidelity "Query
     /// control"), plus, when true, ZRP's query detection and early
@@ -175,9 +176,10 @@ struct Config {
     /// its first cell, as when an InterRT route is stored (#304); unless a
     /// local repair for it runs here, which resumes on its own backward ant.
     /// Fidelity "Held data when the destination enters the zone": repo choice,
-    /// [W07] is silent. false (the default) = re-offered only on an InterRT
-    /// route; the rest wait out repairBufferTimeout.
-    bool resumeOnZoneRoute = false;
+    /// [W07] is silent; on by default since its A/B (maintainer decision
+    /// 2026-12-25). false = re-offered only on an InterRT route; the rest wait
+    /// out repairBufferTimeout.
+    bool resumeOnZoneRoute = true;
 
     /// Hops an external ant or a data packet may travel in all, bordercasters
     /// and transit relays alike: the Path cap's 100, which is what AntHocNet's

@@ -72,6 +72,10 @@ public:
     /// (fidelity, stale IntraRT entry row; #93).
     void purgeStaleNeighbours();
 
+    /// The intra-zone half of InterZone::reset(), which calls it: the IntraRT,
+    /// the first-copy history and the loss timers go. The SeqNo counter stays.
+    void reset();
+
     /// Next hop toward zone node `dest` by roulette over its IntraRT column
     /// (swarm-core selectNextHop, weights (phi / phi_best)^beta); `exclude` is
     /// left out unless it is the only candidate. kInvalidAddress when no

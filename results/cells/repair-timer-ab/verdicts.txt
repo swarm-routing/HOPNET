@@ -1,0 +1,2 @@
+head	grid-rwp	hopnet	paired 95% CI (n=20): dPDR +0.56 [-0.03,+1.15]pp p=0.058  d_d99 +12.65 [-11.85,+38.00]ms p=0.214  d_NRL -0.14 [-0.63,+0.35] p=0.446 -> PAIRED-NOISE
+head	static-mesh	hopnet	paired 95% CI (n=20): dPDR +0.22 [-0.03,+0.46]pp p=0.0975  d_d99 +34.15 [-1.75,+102.75]ms p=0.438  d_NRL -0.04 [-0.10,+0.03] p=0.312 -> PAIRED-NOISE

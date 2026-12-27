@@ -88,6 +88,11 @@ public:
     /// removal, in key order. Returns how many cells.
     std::size_t removeStale(Time now, Time timeout);
 
+    /// Removes every cell, as constructed (configuration kept): the reset
+    /// contract of swarm-core's primitives (#88). Each is reported as a route
+    /// removal, in key order.
+    void clear();
+
     /// The rows: neighbours holding at least one cell, ascending.
     std::vector<NodeAddress> neighbours() const;
     /// Whether the neighbour holds at least one cell: a lookup, not a scan.

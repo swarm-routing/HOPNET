@@ -72,6 +72,9 @@ public:
     bool erase(NodeAddress dest);
     /// Drops the expired records; returns how many.
     std::size_t purge(Time now);
+    /// Drops every record, as constructed (capacity and lifetime kept; #88).
+    /// Each is reported as a route removal, in ascending order.
+    void clear();
 
     std::size_t size() const { return routes_.size(); }
     std::size_t capacity() const { return capacity_; }
