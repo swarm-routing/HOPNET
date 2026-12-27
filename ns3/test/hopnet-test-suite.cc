@@ -188,14 +188,33 @@ private:
             NS_TEST_EXPECT_MSG_EQ((Bytes(ns3::hopnet::MakeAntPacket(deep)) == coded), true,
                                   "written either way, a Path of " << n);
             const auto deepBack = ns3::hopnet::DecodeAntPacket(FromBytes(coded), n);
-            NS_TEST_EXPECT_MSG_EQ(deepBack.has_value(), n == kCap, "an ant's Path of " << n);
+            NS_TEST_EXPECT_MSG_EQ((deepBack && *deepBack == deep), true, "an ant's Path of " << n);
+            NS_TEST_EXPECT_MSG_EQ(ns3::hopnet::DecodeAntPacket(FromBytes(coded), kCap).has_value(),
+                                  n == kCap, "refused over the caller's cap");
             Ptr<Packet> wq = ns3::hopnet::AddDataHeader(payload, 0, wide);
-            NS_TEST_EXPECT_MSG_EQ(ns3::hopnet::ReadDataHeader(wq, 0, n).has_value(), n == kCap,
-                                  "a route of " << n);
+            const auto wideLead = ns3::hopnet::ReadDataHeader(wq, 0, n);
+            NS_TEST_EXPECT_MSG_EQ((wideLead && wideLead->header == wide), true, "a route of " << n);
+            NS_TEST_EXPECT_MSG_EQ(ns3::hopnet::ReadDataHeader(wq, 0, kCap).has_value(), n == kCap,
+                                  "refused over the caller's cap");
             ns3::hopnet::DataHeader wideBack;
             NS_TEST_EXPECT_MSG_EQ(wq->RemoveHeader(wideBack), 17u + 4u * n,
                                   "ns3::Header consumes it whole");
             NS_TEST_EXPECT_MSG_EQ(wideBack.IsValid(), n == kCap, "and says whether it is valid");
+        }
+
+        // The most a header can announce, with all of it there and with none:
+        // consumed as far as it goes, never copied past the stack buffer.
+        auto widest = h;
+        widest.route.assign(65535, 0x0A010001);
+        Ptr<Packet> full = ns3::hopnet::AddDataHeader(payload, 0, widest);
+        for (Ptr<Packet> w : {full, full->CreateFragment(0, 17)}) {
+            NS_TEST_EXPECT_MSG_EQ(ns3::hopnet::ReadDataHeader(w, 0, kCap).has_value(), false,
+                                  "65535 nodes announced: refused");
+            ns3::hopnet::DataHeader widestBack;
+            const uint32_t size = w->GetSize();
+            const uint32_t expected = std::min(size, 17u + 4u * 65535u);
+            NS_TEST_EXPECT_MSG_EQ(w->RemoveHeader(widestBack), expected, "consumed");
+            NS_TEST_EXPECT_MSG_EQ(widestBack.IsValid(), false, "and invalid");
         }
 
         // UDP: the header rides right after the UDP header, so a reader of the
@@ -960,10 +979,12 @@ public:
         return *this;
     }
     /// Inside the AntTx trace of node `node`'s first notification ant, which a
-    /// repair's end sends, node `away` moves 10 km off and a data packet arrives
+    /// repair's end sends (`early`: inside its ControlTx trace, which the core
+    /// fires before the adapter sees the outcome), node `away` moves 10 km off and a data packet arrives
     /// from node 0 whose next Path node is unknown: it starts the next repair.
-    Field& RepairAgainInNotification(uint32_t node, uint32_t away) {
+    Field& RepairAgainInNotification(uint32_t node, uint32_t away, bool early) {
         m_repairAgain = {node, away};
+        m_repairAgainEarly = early;
         return *this;
     }
     /// Node `node` crashes for good inside the AntOverheard trace of the first
@@ -1155,11 +1176,13 @@ private:
         ++m_run.antTx[{Index(node), type}];
         m_run.firstAntTx.try_emplace({Index(node), type}, Now());
         Log(node, "tx ant " + std::to_string(type) + (broadcast ? " bcast" : " ucast"));
-        if (m_repairAgainArmed && Index(node) == m_repairAgain->first && type == kNotification) {
-            m_repairAgainArmed = false;
-            InjectUnroutable(Index(node), m_repairAgain->second);
-        }
+        if (!m_repairAgainEarly) MaybeRepairAgain(Index(node), type);
         MaybeCrash(Index(node), type);
+    }
+    void MaybeRepairAgain(uint32_t node, uint8_t type) {
+        if (!m_repairAgainArmed || node != m_repairAgain->first || type != kNotification) return;
+        m_repairAgainArmed = false;
+        InjectUnroutable(node, m_repairAgain->second);
     }
     void InjectUnroutable(uint32_t node, uint32_t away) {
         m_nodes.Get(away)->GetObject<MobilityModel>()->SetPosition(Vector(20000.0, 0.0, 0.0));
@@ -1187,7 +1210,8 @@ private:
         Ptr<Node> n = m_nodes.Get(node);
         Proto(node)->RouteInput(p, ip, n->GetDevice(0), {}, {}, {}, {});
     }
-    void ControlTx(std::string node, uint8_t, bool, uint32_t) {
+    void ControlTx(std::string node, uint8_t kind, bool, uint32_t) {
+        if (m_repairAgainEarly) MaybeRepairAgain(Index(node), kind);
         MaybeCrash(Index(node), kInControlTx);
     }
     void ControlRx(std::string node, uint8_t kind, uint32_t) {
@@ -1275,6 +1299,7 @@ private:
     std::optional<uint32_t> m_downBeforeRun;
     bool m_crashArmed = false;
     std::optional<std::pair<uint32_t, uint32_t>> m_repairAgain;  ///< (node, away)
+    bool m_repairAgainEarly = false;
     bool m_repairAgainArmed = false;
     std::vector<std::pair<double, uint32_t>> m_checkpoints;
 
@@ -1469,8 +1494,12 @@ public:
 
 private:
     void DoRun() override {
+        for (const bool early : {true, false})
+            Run(early);
+    }
+    void Run(bool early) {
         Field f = RepairField(true);
-        f.Flow(0, 4, 3.0, 0.2, 16).RepairAgainInNotification(1, 7);  // the last at 6.0 s
+        f.Flow(0, 4, 3.0, 0.2, 16).RepairAgainInNotification(1, 7, early);  // the last at 6.0 s
         FieldRun r;
         HOPNET_RUN_TWICE(f, 1, 9.0, r);
         const auto ended = r.firstAntTx.find({1, kNotification});

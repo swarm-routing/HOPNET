@@ -66,11 +66,12 @@ private:
 };
 
 /// A control datagram holding `ant`, of any Path length; no vector is allocated
-/// up to core::Config{}.maxPathLength nodes, the longest DecodeAntPacket takes.
+/// up to core::Config{}.maxPathLength nodes.
 Ptr<Packet> MakeAntPacket(const core::Ant& ant);
 
 /// The ant a control payload holds, or nullopt (core::decode's rules). Here
-/// and in ReadDataHeader a cap above core::Config{}.maxPathLength reads as it.
+/// and in ReadDataHeader the bytes go through a buffer on the stack, or a
+/// vector when there are more than core::Config{}.maxPathLength nodes.
 std::optional<core::Ant> DecodeAntPacket(Ptr<const Packet> p, std::size_t maxPathLength);
 
 /// The DataHeader of an IPv4 payload of `protocol` (after the UDP header for
