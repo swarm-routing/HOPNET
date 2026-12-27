@@ -79,11 +79,15 @@ In full: [docs/architecture.md](docs/architecture.md).
 
 ## Configuration
 
-- `ZoneRadius` (default 2 hops): the size of a zone; larger zones find more
-  destinations at once and cost more ants.
-- `InternalAntPeriod` (default 2 s): how often each node refreshes its zone.
-- `Evaporation` (default 0.2): how fast older pheromone fades with each ant.
-- `RouteLifetime` (default 3 s): how long an unused route between zones is kept.
+- `ZoneRadius` (default 2 hops, thesis pp. 36–37): the size of a zone; larger zones
+  find more destinations at once and cost more ants.
+- `InternalAntPeriod` (default 2 s, repo choice): how often each node refreshes its
+  zone.
+- `Evaporation` (default 0.2, repo choice: the low end of the thesis's 20–25 %,
+  p. 33): when an ant adds pheromone for one next hop, the share that the other next
+  hops toward the same node lose.
+- `RouteLifetime` (default 3 s, repo choice): how long an unused route between zones
+  is kept.
 
 Each is an ns-3 attribute, set on the command line. The Quick start's run with a
 larger zone:
