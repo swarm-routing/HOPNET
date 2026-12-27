@@ -24,11 +24,11 @@
 //    InterZone::routeData decides: Deliver (DataHeader off, to the transport),
 //    Unicast (DataHeader on, as the call left it, to the next hop), Queue (held
 //    here, Config::repairBufferCapacity packets, each never sent after
-//    Config::repairBufferTimeout and dropped at the next Hold, Resume or
-//    internal-ant tick after it (so held up to repairBufferTimeout +
-//    internalAntPeriod; with Config::purgeHeldOnExpiry, #305, at its expiry
-//    by a timer), offered to resume() when an InterRT route to its
-//    destination is stored, or, with Config::resumeOnZoneRoute (#304), when
+//    Config::repairBufferTimeout and dropped at its expiry by a timer
+//    (Config::purgeHeldOnExpiry, #305; off, at the next Hold, Resume or
+//    internal-ant tick after it, so held up to repairBufferTimeout +
+//    internalAntPeriod), offered to resume() when an InterRT route to its
+//    destination is stored or, with Config::resumeOnZoneRoute (#304), when
 //    an internal ant brings it into the IntraRT: Outcome::routeReady),
 //    Drop (through the stack's error callback);
 //    DiscardPending drops what is held for a destination;
@@ -93,6 +93,8 @@ public:
     /// IntraRT cells and InterRT records this node holds.
     uint32_t IntraRtCells() const;
     uint32_t InterRtRecords() const;
+    /// Queries this node remembers having detected (InterZone::detections).
+    uint32_t QueriesDetected() const;
     /// Config::deterministicMath of the running core (false before it starts).
     bool CoreDeterministicMath() const;
 
@@ -113,6 +115,12 @@ protected:
     /// back"). Down, by either way: ClearState(), and nothing is sent, as
     /// [W07] has no leaving control. Start: the internal-ant timer again, its
     /// first tick drawn as at the start of the simulation.
+    ///
+    /// Crash() and Shutdown() drop the held packets, whose error callbacks may
+    /// call back in. A Start() from there is undone when they finish, in every
+    /// swarm-adapter-ns3 release up to v2.2.4: call Start() after they return.
+    /// The first release with swarm-routing/swarm-adapter-ns3#382 (not out yet)
+    /// runs such a Start() once they are done.
     void DoNodeShutdown() override;
     void DoNodeCrash() override;
     void DoNodeStart() override;
@@ -155,15 +163,23 @@ private:
     /// Promiscuous receive handler (#5 (s)): frames addressed to other nodes.
     void Overhear(Ptr<NetDevice> device, Ptr<const Packet> frame, uint16_t protocol,
                   const Address& from, const Address& to, NetDevice::PacketType type);
-    /// Carries out `o`. With `data`, the data decisions are about that packet
-    /// and `header` is its DataHeader as the call left it.
-    void Process(const core::Outcome& o, Data* data, core::DataHeader* header);
+    /// Runs `call`, a call into the core that gives an Outcome, and carries
+    /// the outcome out. With `data`, the data decisions are about that packet
+    /// and `header` is its DataHeader, which the call may change.
+    template <class Call>
+    void Handle(Call call, Data* data = nullptr, core::DataHeader* header = nullptr);
+    /// Carries out `o`; `life` is m_life from before the call that gave it. If
+    /// the node went down since, `o` is refused and `data` dropped.
+    void Process(const core::Outcome& o, uint32_t life, Data* data, core::DataHeader* header);
     void SendAnt(const swarm::core::RouteDecision<::hopnet::core::Ant>& d);
     void SendData(const Data& data, const core::DataHeader& header, Ipv4Address next);
     void DropData(const Data& data);
     void Hold(const Data& data, const core::DataHeader& header);
     void Resume(swarm::core::NodeAddress dest);
     void Discard(swarm::core::NodeAddress dest);
+    /// Takes the packets held for `dest` out of the queue, oldest first.
+    std::vector<Held> TakeHeld(swarm::core::NodeAddress dest);
+    void DropOldest();
     void PurgeWaiting();
     /// With Config::purgeHeldOnExpiry (#305): a timer for the oldest held
     /// packet's expiry, unless one is set; it purges and sets the next.
@@ -178,6 +194,8 @@ private:
     /// The timer of each running local repair, per destination: at most
     /// Config::interRtCapacity, as the core's repairs.
     std::map<swarm::core::NodeAddress, swarm::core::TimerHandle> m_repairTimers;
+    /// How many times the node went down (ClearState).
+    uint32_t m_life = 0;
     /// Flood re-broadcasts waiting out their jitter (#306), at most
     /// Config::historyCapacity.
     std::size_t m_jitteredBroadcasts = 0;

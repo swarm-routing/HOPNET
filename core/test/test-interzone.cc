@@ -890,8 +890,9 @@ void TestResumeOnZoneRoute(Checker& c) {
         c.check(net.delivered.size() == 1 && net.delivered[0].first == 2, "on: and reaches 2");
     }
     // Only a column's first cell signals; later ants to a known column do not.
-    Config cfg;
-    cfg.resumeOnZoneRoute = true;
+    const Config cfg;
+    c.check(cfg.resumeOnZoneRoute && cfg.purgeHeldOnExpiry,
+            "both switches on held data are on by default (#304, #305)");
     Net net(cfg);
     net.link(0, 1);
     Ant a{.type = AntType::InternalForward,

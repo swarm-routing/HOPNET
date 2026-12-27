@@ -190,12 +190,13 @@ private:
         }
         if (o.repairFor != kInvalidAddress) {
             const NodeAddress dest = o.repairFor;
-            repairTimers_[{at, dest}] = timers.scheduleCancellable(o.repairWait, [this, at, dest] {
-                ++repairTimersFired;
-                repairTimers_.erase({at, dest});
-                emit(at, inter(at).onRepairTimeout(dest), nullptr);
-                run();
-            });
+            repairTimers_[{at, dest}] =
+                timers.scheduleCancellable(o.repairWait, [this, at, dest, id = o.repairId] {
+                    ++repairTimersFired;
+                    repairTimers_.erase({at, dest});
+                    emit(at, inter(at).onRepairTimeout(dest, id), nullptr);
+                    run();
+                });
         }
         if (o.querySource != kInvalidAddress) {
             queryWaits.emplace_back(at, o.queryWait);

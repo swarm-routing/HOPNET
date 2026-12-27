@@ -176,8 +176,9 @@ private:
         if (o.repairFor != kInvalidAddress) {
             ++repairsStarted;
             const NodeAddress dest = o.repairFor;
-            p_.timers().schedule(o.repairWait,
-                                 [this, dest] { process(inter_.onRepairTimeout(dest), nullptr); });
+            p_.timers().schedule(o.repairWait, [this, dest, id = o.repairId] {
+                process(inter_.onRepairTimeout(dest, id), nullptr);
+            });
         }
         if (o.querySource != kInvalidAddress) {  // #5 (t)
             const NodeAddress source = o.querySource;
