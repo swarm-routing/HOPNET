@@ -72,6 +72,10 @@ struct Outcome {
     NodeAddress repairFor = kInvalidAddress;
     std::uint64_t repairId = 0;
     Time repairWait = 0.0;
+    /// The local repair toward this destination ended with a route: its
+    /// repairWait timer is stale. Cancel it, or let it run: onRepairTimeout
+    /// then does nothing.
+    NodeAddress repairEnded = kInvalidAddress;
     /// A bordercast waits (#5 (t)): call onQueryDelay(querySource, querySeq)
     /// after queryWait seconds.
     NodeAddress querySource = kInvalidAddress;
@@ -114,8 +118,9 @@ public:
     Outcome routeData(DataHeader& header, NodeAddress from);
 
     /// A packet the adapter held on a Queue decision, offered again on
-    /// routeReady: this node's own packets as from the transport; a packet a
-    /// local repair buffered goes on, on the repaired route (#5 (i)).
+    /// routeReady: a packet with this node as Source as from the transport,
+    /// keeping its `travelled` (discards()); another a local repair buffered
+    /// goes on, on the repaired route (#5 (i)).
     Outcome resume(DataHeader& header);
 
     /// Every ant this node receives, from neighbour `from`. The intra-zone ants

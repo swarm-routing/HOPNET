@@ -33,7 +33,8 @@
 //    Drop (through the stack's error callback);
 //    DiscardPending drops what is held for a destination, but the node's own
 //    packets (InterZone::discards, #386);
-//  - a local repair's wait: InterZone::onRepairTimeout after repairWait;
+//  - a local repair's wait: InterZone::onRepairTimeout after repairWait, the
+//    timer cancelled when the repair ends first (Outcome::repairEnded);
 //  - a bordercast's query-processing delay (#5 (t)): InterZone::onQueryDelay
 //    after queryWait;
 //  - promiscuous reception (#5 (s), with Config::queryOverhearing and
@@ -189,7 +190,12 @@ private:
     std::unique_ptr<core::IntraZone> m_intra;
     std::unique_ptr<core::InterZone> m_inter;
     std::deque<Held> m_waiting;
-    bool m_purgeArmed = false;
+    /// The purge timer (kNoTimer: none is set) and when it fires.
+    swarm::core::TimerHandle m_purgeTimer = swarm::core::kNoTimer;
+    Time m_purgeDue;
+    /// The timer of each running local repair, per destination: at most
+    /// Config::interRtCapacity, as the core's repairs.
+    std::map<swarm::core::NodeAddress, swarm::core::TimerHandle> m_repairTimers;
     /// How many times the node went down (ClearState).
     uint32_t m_life = 0;
     /// Flood re-broadcasts waiting out their jitter (#306), at most
