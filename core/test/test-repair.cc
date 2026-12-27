@@ -344,6 +344,17 @@ void TestRepairFailure(Checker& c) {
             .source = M, .destination = T, .target = U, .travelled = 0, .route = {M, U, T}};
         c.check(net.inter(M).routeData(zero, D).decisions.back().action == RouteAction::Drop,
                 "no hop travelled, from a neighbour: malformed");
+        // Resumed on a new route whose first hop fails, it is no more M's own
+        // than before: its hops still count.
+        net.link(P, R);
+        net.advance(1.0);
+        net.send(M, T);
+        const Outcome again = net.inter(M).resume(back);
+        c.check(again.decisions.back().action == RouteAction::Unicast && back.travelled == 2,
+                "a returned packet is resumed with the hops it had");
+        net.inter(M).onDataSendFailure(back, again.decisions.back().nextHop);
+        c.check(back.travelled == 1 && net.inter(M).discards(back, T),
+                "and still goes with a later repair");
     }
     {
         // A repair with no peripheral node to send to fails at once.
