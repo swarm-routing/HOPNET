@@ -185,6 +185,8 @@ private:
                 deep.path.push(0x0A010001, 0.001);
             coded.clear();
             ::hopnet::core::encode(deep, coded);
+            NS_TEST_EXPECT_MSG_EQ((Bytes(ns3::hopnet::MakeAntPacket(deep)) == coded), true,
+                                  "written either way, a Path of " << n);
             const auto deepBack = ns3::hopnet::DecodeAntPacket(FromBytes(coded), n);
             NS_TEST_EXPECT_MSG_EQ(deepBack.has_value(), n == kCap, "an ant's Path of " << n);
             Ptr<Packet> wq = ns3::hopnet::AddDataHeader(payload, 0, wide);
@@ -957,6 +959,13 @@ public:
         m_crashIn = {t, node, kInControlTx, 0.0};
         return *this;
     }
+    /// Inside the AntTx trace of node `node`'s first notification ant, which a
+    /// repair's end sends, node `away` moves 10 km off and a data packet arrives
+    /// from node 0 whose next Path node is unknown: it starts the next repair.
+    Field& RepairAgainInNotification(uint32_t node, uint32_t away) {
+        m_repairAgain = {node, away};
+        return *this;
+    }
     /// Node `node` crashes for good inside the AntOverheard trace of the first
     /// external forward ant it overhears.
     Field& CrashInAntOverheard(uint32_t node) {
@@ -1014,6 +1023,7 @@ public:
 
         m_run = FieldRun{};
         m_crashArmed = m_crashIn.has_value();
+        m_repairAgainArmed = m_repairAgain.has_value();
         m_nodes = nodes;
         m_dst = m_dstIndex >= 0 ? ifs.GetAddress(static_cast<uint32_t>(m_dstIndex))
                                 : Ipv4Address("10.1.0.250");
@@ -1145,7 +1155,37 @@ private:
         ++m_run.antTx[{Index(node), type}];
         m_run.firstAntTx.try_emplace({Index(node), type}, Now());
         Log(node, "tx ant " + std::to_string(type) + (broadcast ? " bcast" : " ucast"));
+        if (m_repairAgainArmed && Index(node) == m_repairAgain->first && type == kNotification) {
+            m_repairAgainArmed = false;
+            InjectUnroutable(Index(node), m_repairAgain->second);
+        }
         MaybeCrash(Index(node), type);
+    }
+    void InjectUnroutable(uint32_t node, uint32_t away) {
+        m_nodes.Get(away)->GetObject<MobilityModel>()->SetPosition(Vector(20000.0, 0.0, 0.0));
+        auto at = [](uint32_t i) {
+            return ToNodeAddress(Ipv4Address(Ipv4Address("10.1.0.1").Get() + i));
+        };
+        const auto dst = static_cast<uint32_t>(m_dstIndex);
+        const ::hopnet::core::DataHeader h{.source = at(0),
+                                           .destination = at(dst),
+                                           .target = at(98),
+                                           .travelled = 1,
+                                           .route = {at(0), at(node), at(98), at(dst)}};
+        Ptr<Packet> p = Create<Packet>(16);
+        UdpHeader udp;
+        udp.SetSourcePort(49153);
+        udp.SetDestinationPort(kDataPort);
+        p->AddHeader(udp);
+        p = ns3::hopnet::AddDataHeader(p, 17, h);
+        p->AddPacketTag(SwarmPrevHopTag(Ipv4Address("10.1.0.1")));
+        Ipv4Header ip;
+        ip.SetSource(Ipv4Address("10.1.0.1"));
+        ip.SetDestination(m_dst);
+        ip.SetProtocol(17);
+        ip.SetTtl(64);
+        Ptr<Node> n = m_nodes.Get(node);
+        Proto(node)->RouteInput(p, ip, n->GetDevice(0), {}, {}, {}, {});
     }
     void ControlTx(std::string node, uint8_t, bool, uint32_t) {
         MaybeCrash(Index(node), kInControlTx);
@@ -1234,6 +1274,8 @@ private:
     std::optional<CrashedIn> m_crashIn;
     std::optional<uint32_t> m_downBeforeRun;
     bool m_crashArmed = false;
+    std::optional<std::pair<uint32_t, uint32_t>> m_repairAgain;  ///< (node, away)
+    bool m_repairAgainArmed = false;
     std::vector<std::pair<double, uint32_t>> m_checkpoints;
 
     FieldRun m_run;
@@ -1414,6 +1456,33 @@ private:
         NS_TEST_EXPECT_MSG_EQ(removed, true, "node 0 removes its record on the error ant");
         NS_TEST_EXPECT_MSG_EQ(r.interRt[0], 0u, "and holds none at the end");
         NS_TEST_EXPECT_MSG_EQ(r.receivedAfterBreak, 0u, "nothing reaches node 4 after the break");
+    }
+};
+
+/// #86: a repair that ends cancels its own timer only. The notification ant it
+/// sends starts the next repair for the same destination from inside a trace;
+/// nothing answers that one, so its timer must still end it.
+class RepairAgainInsideTraceTestCase : public TestCase {
+public:
+    RepairAgainInsideTraceTestCase()
+        : TestCase("failure: a repair started while another ends keeps its timer") {}
+
+private:
+    void DoRun() override {
+        Field f = RepairField(true);
+        f.Flow(0, 4, 3.0, 0.2, 16).RepairAgainInNotification(1, 7);  // the last at 6.0 s
+        FieldRun r;
+        HOPNET_RUN_TWICE(f, 1, 9.0, r);
+        const auto ended = r.firstAntTx.find({1, kNotification});
+        const auto gaveUp = r.firstDecision.find({1, kDiscardPending});
+        NS_TEST_ASSERT_MSG_EQ((ended != r.firstAntTx.end()), true, "a repair succeeds");
+        NS_TEST_ASSERT_MSG_EQ((gaveUp != r.firstDecision.end()), true, "the next one ends");
+        // The runner goes on after a failed ASSERT.
+        if (ended == r.firstAntTx.end() || gaveUp == r.firstDecision.end()) return;
+        NS_TEST_EXPECT_MSG_EQ(gaveUp->second - ended->second,
+                              Seconds(::hopnet::core::Config{}.repairTimeout).GetNanoSeconds(),
+                              "at its wait");
+        NS_TEST_EXPECT_MSG_EQ(r.waiting[1], 0u, "nothing left waiting at node 1");
     }
 };
 
@@ -1952,6 +2021,7 @@ public:
         AddTestCase(new RepairSucceedsTestCase, TestCase::Duration::QUICK);
         AddTestCase(new RepairFailsTestCase, TestCase::Duration::QUICK);
         AddTestCase(new RepairFailsKeepsOwnTestCase, TestCase::Duration::QUICK);
+        AddTestCase(new RepairAgainInsideTraceTestCase, TestCase::Duration::QUICK);
         AddTestCase(new HeldQueueBoundsTestCase, TestCase::Duration::QUICK);
         AddTestCase(new HeldPurgeRestartTestCase, TestCase::Duration::QUICK);
         AddTestCase(new RelayRestartTestCase, TestCase::Duration::QUICK);

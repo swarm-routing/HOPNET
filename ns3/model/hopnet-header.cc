@@ -4,12 +4,12 @@
 
 #include "ns3/udp-header.h"
 
-#include "ns3/abort.h"
 #include "ns3/swarm-wire-buffer.h"
 
 #include <algorithm>
 #include <array>
 #include <span>
+#include <vector>
 
 namespace ns3 {
 namespace hopnet {
@@ -86,9 +86,13 @@ void DataHeader::Print(std::ostream& os) const {
 }
 
 Ptr<Packet> MakeAntPacket(const core::Ant& ant) {
+    if (core::wireSize(ant) > kMaxAntSize) {  // no ant of this module's cores
+        std::vector<uint8_t> bytes;
+        core::encode(ant, bytes);
+        return Create<Packet>(bytes.data(), static_cast<uint32_t>(bytes.size()));
+    }
     swarm::core::FixedWireWriter<kMaxAntSize> w;
     core::encode(ant, w);
-    NS_ABORT_MSG_UNLESS(w.ok(), "hopnet: an ant's Path is over core::Config{}.maxPathLength");
     return Create<Packet>(w.bytes().data(), static_cast<uint32_t>(w.size()));
 }
 

@@ -65,7 +65,8 @@ private:
     uint32_t m_size = kFixedSize;  ///< bytes Deserialize consumed
 };
 
-/// A control datagram holding `ant`.
+/// A control datagram holding `ant`, of any Path length; no vector is allocated
+/// up to core::Config{}.maxPathLength nodes, the longest DecodeAntPacket takes.
 Ptr<Packet> MakeAntPacket(const core::Ant& ant);
 
 /// The ant a control payload holds, or nullopt (core::decode's rules). Here

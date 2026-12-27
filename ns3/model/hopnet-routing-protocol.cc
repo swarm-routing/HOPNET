@@ -398,6 +398,13 @@ void RoutingProtocol::Process(const core::Outcome& o, uint32_t life, Data* data,
         if (data) DropData(*data);
         return;
     }
+    // Before the decisions: a trace one of them fires may hand this node a
+    // packet that starts the next repair for the same destination, whose timer
+    // is not the one that goes.
+    if (const auto it = m_repairTimers.find(o.repairEnded); it != m_repairTimers.end()) {
+        Timers().cancel(it->second);
+        m_repairTimers.erase(it);
+    }
     bool handled = false;  // a call decides once about the packet in hand
     for (const auto& d : o.decisions) {
         if (life != m_life) break;
@@ -458,10 +465,6 @@ void RoutingProtocol::Process(const core::Outcome& o, uint32_t life, Data* data,
         // state it lost, and the packet in hand goes as the held ones did.
         if (data && !handled) DropData(*data);
         return;
-    }
-    if (const auto it = m_repairTimers.find(o.repairEnded); it != m_repairTimers.end()) {
-        Timers().cancel(it->second);
-        m_repairTimers.erase(it);
     }
     if (o.repairFor != swarm::core::kInvalidAddress) {
         const swarm::core::NodeAddress dest = o.repairFor;
