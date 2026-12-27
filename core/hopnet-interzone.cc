@@ -461,8 +461,8 @@ Outcome InterZone::onExternalBackward(const Ant& ant, NodeAddress from) {
             if (rep != repairs_.end()) {
                 std::vector<Decision> ants =
                     repairSucceeded(rep->second, *table_.find(ant.source, now), ant);
+                out.repairEnded = rep->second.id;
                 repairs_.erase(rep);
-                out.repairEnded = ant.source;
                 if (!ants.empty()) out.decisions = std::move(ants);
             }
         }

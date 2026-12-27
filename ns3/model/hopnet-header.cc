@@ -29,6 +29,20 @@ uint32_t RouteCount(std::span<const uint8_t> fixed) {
     return fixed[DataHeader::kFixedSize - 2] | (uint32_t{fixed[DataHeader::kFixedSize - 1]} << 8);
 }
 
+/// `read` of the first `size` bytes of `p`, on the stack up to `N` of them: a
+/// vector holds more, which only a caller with a cap over kPathCap asks for.
+template <std::size_t N, typename Read>
+auto WithBytes(Ptr<const Packet> p, uint32_t size, Read read) {
+    if (size > N) {
+        std::vector<uint8_t> bytes(size);
+        p->CopyData(bytes.data(), size);
+        return read(std::span<const uint8_t>(bytes));
+    }
+    std::array<uint8_t, N> scratch;
+    p->CopyData(scratch.data(), size);
+    return read(std::span<const uint8_t>(scratch).first(size));
+}
+
 }  // namespace
 
 NS_OBJECT_ENSURE_REGISTERED(DataHeader);
@@ -97,11 +111,13 @@ Ptr<Packet> MakeAntPacket(const core::Ant& ant) {
 }
 
 std::optional<core::Ant> DecodeAntPacket(Ptr<const Packet> p, std::size_t maxPathLength) {
-    // Longer than the longest ant: no ant, and nothing is copied.
-    if (!p || p->GetSize() == 0 || p->GetSize() > kMaxAntSize) return std::nullopt;
-    std::array<uint8_t, kMaxAntSize> scratch;
-    const uint32_t size = p->CopyData(scratch.data(), p->GetSize());
-    return core::decode(std::span(scratch).first(size), std::min(maxPathLength, kPathCap));
+    // Longer than the longest ant allowed: no ant, and nothing is copied.
+    if (!p || p->GetSize() == 0 ||
+        p->GetSize() > core::kAntFixedSize + maxPathLength * core::VisitedPath::kHopWireSize)
+        return std::nullopt;
+    return WithBytes<kMaxAntSize>(p, p->GetSize(), [maxPathLength](std::span<const uint8_t> b) {
+        return core::decode(b, maxPathLength);
+    });
 }
 
 namespace {
@@ -122,14 +138,15 @@ Ptr<Packet> AtDataHeader(Ptr<const Packet> p, uint8_t protocol) {
 
 std::optional<LeadingData> ReadLeading(Ptr<const Packet> p, std::size_t maxRouteLength) {
     if (!p || p->GetSize() < DataHeader::kFixedSize) return std::nullopt;
-    std::array<uint8_t, kMaxDataSize> scratch;
-    p->CopyData(scratch.data(), DataHeader::kFixedSize);
-    const uint32_t count = RouteCount(scratch);
-    if (count > std::min(maxRouteLength, kPathCap)) return std::nullopt;
+    std::array<uint8_t, DataHeader::kFixedSize> fixed;
+    p->CopyData(fixed.data(), DataHeader::kFixedSize);
+    const uint32_t count = RouteCount(fixed);
+    if (count > maxRouteLength) return std::nullopt;
     const uint32_t size = DataHeader::kFixedSize + 4 * count;
     if (p->GetSize() < size) return std::nullopt;
-    p->CopyData(scratch.data(), size);
-    const auto h = core::decodeData(std::span(scratch).first(size), maxRouteLength);
+    const auto h = WithBytes<kMaxDataSize>(p, size, [maxRouteLength](std::span<const uint8_t> b) {
+        return core::decodeData(b, maxRouteLength);
+    });
     if (!h) return std::nullopt;
     return LeadingData{*h, size};
 }

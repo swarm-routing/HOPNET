@@ -72,10 +72,10 @@ struct Outcome {
     NodeAddress repairFor = kInvalidAddress;
     std::uint64_t repairId = 0;
     Time repairWait = 0.0;
-    /// The local repair toward this destination ended with a route: its
+    /// The local repair with this repairId (0: none) ended with a route: its
     /// repairWait timer is stale. Cancel it, or let it run: onRepairTimeout
     /// then does nothing.
-    NodeAddress repairEnded = kInvalidAddress;
+    std::uint64_t repairEnded = 0;
     /// A bordercast waits (#5 (t)): call onQueryDelay(querySource, querySeq)
     /// after queryWait seconds.
     NodeAddress querySource = kInvalidAddress;
