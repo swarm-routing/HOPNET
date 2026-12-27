@@ -143,41 +143,9 @@ AntHocNet (CONTEXT.md), so there is no *Differences from* section.
 
 ## Parameters
 
-The ns-3 module takes every `core::Config` field a study varies as an
-attribute of `ns3::hopnet::RoutingProtocol` (#94), its default read from
-`core::Config{}` (the adapter repeats no value). Set one from a script on the
-helper before `Install`: `HopnetHelper hopnet; hopnet.Set("ZoneRadius",
-UintegerValue(3));`, or for every node with
-ns-3's command-line syntax, which `routing-compare` and the example accept:
-`--ns3::hopnet::RoutingProtocol::ZoneRadius=3` (or `Config::SetDefault`).
-Times are doubles in seconds, as in the core. A value the core cannot run
-with is refused: by the attribute's checker, or when the node starts.
-
-| Attribute | `core::Config` field | Row |
-|---|---|---|
-| `ZoneRadius` (≥ 1) | `zoneRadius` | "Zone radius (hops)", "Zone radius, other values studied" |
-| `InternalAntPeriod` (s, > 0) | `internalAntPeriod` | "Internal forward ant period" |
-| `AllowedAntLoss` (≥ 1) | `allowedAntLoss` | Mechanisms, neighbour discovery |
-| `Epsilon` (> 0) | `epsilon` | "ε, the deposit scale in eqs. 4.1 and 4.3" |
-| `Evaporation` (in [0, 1]) | `evaporation` | "Evaporation rate E, this implementation" |
-| `Beta` (≥ 0) | `beta` | "Next-hop selection exponent β (ants and data)" |
-| `DeterministicMath` | `deterministicMath` | "Deterministic math" |
-| `DefaultHopTime` (s, > 0) | `defaultHopTime` | "Edge time w(v_i, v_j)" |
-| `RouteLifetime` (s, > 0) | `routeLifetime` | "InterRT Expire time" |
-| `DiscoveryRetryInterval` (s, ≥ 0) | `discoveryRetryInterval` | "Route-discovery retry policy at the source" |
-| `RepairWaitFactor` (> 0), `RepairTimeout` (s, > 0) | `repairWaitFactor`, `repairTimeout` | "Local-repair wait before the error ant" |
-| `RepairBufferCapacity` (≥ 1), `RepairBufferTimeout` (s, > 0) | `repairBufferCapacity`, `repairBufferTimeout` | "Local-repair buffer (packets, time)" |
-| `PurgeHeldOnExpiry` | `purgeHeldOnExpiry` | "Local-repair buffer (packets, time)" (when an expired packet is dropped) |
-| `QueryDetection`, `QueryOverhearing` | `queryDetection`, `queryOverhearing` | Mechanisms, "Query control" (readings (q), (s)) |
-| `QueryProcessingDelay` (s, ≥ 0) | `queryProcessingDelay` | "Query-processing delay J" |
-| `NoPheromoneIsLinkFailure` | `noPheromoneIsLinkFailure` | Mechanisms, "A data packet is dropped at a node whose pheromone ..." (reading (r)) |
-| `ResumeOnZoneRoute` | `resumeOnZoneRoute` | Mechanisms, "Held data when the destination enters the zone" |
-| `FloodJitter` (s, ≥ 0) | `floodJitter` | "Flood jitter" |
-| `SkipRedundantBackward` | `skipRedundantBackward` | "Skipped backward ants" |
-
-The bounded sizes (the duplicate history, the Path cap, the IntraRT and
-InterRT capacities) stay `core::Config{}`'s: the Path cap is also the wire
-readers' bound, and none is a parameter a study varies.
+Each row below gives a value and where it comes from. The `core::Config` field
+and the ns-3 attribute that carry it, the default, the unit and the range are in
+[configuration.md](configuration.md), one row per field, with how to set one.
 
 | Parameter | Value | Source | Notes |
 |---|---|---|---|
