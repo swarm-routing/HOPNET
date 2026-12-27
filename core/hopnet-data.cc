@@ -2,8 +2,6 @@
 // SPDX-License-Identifier: MIT OR GPL-2.0-only
 #include "hopnet-data.h"
 
-#include "swarm-wire.h"
-
 #include <algorithm>
 #include <limits>
 
@@ -14,14 +12,8 @@ using swarm::core::WireWriter;
 
 void encode(const DataHeader& header, std::vector<std::uint8_t>& out) {
     WireWriter w(out);
-    w.version(kDataWireVersion);
-    w.i32(header.source);
-    w.i32(header.destination);
-    w.i32(header.target);
-    w.u16(header.travelled);
-    w.u16(static_cast<std::uint16_t>(header.route.size()));
-    for (NodeAddress n : header.route)
-        w.i32(n);
+    w.reserve(wireSize(header));
+    encode(header, w);
 }
 
 std::optional<DataHeader> decodeData(std::span<const std::uint8_t> bytes,
@@ -35,7 +27,8 @@ std::optional<DataHeader> decodeData(std::span<const std::uint8_t> bytes,
     h.travelled = r.u16();
     const auto cap = static_cast<std::uint16_t>(
         std::min<std::size_t>(maxRouteLength, std::numeric_limits<std::uint16_t>::max()));
-    const std::size_t n = r.count(cap, 4);
+    const std::size_t n = r.count(cap, kDataNodeSize);
+    h.route.reserve(n);
     for (std::size_t i = 0; i < n && r.ok(); ++i)
         h.route.push_back(r.i32());
     if (!r.atEnd()) return std::nullopt;

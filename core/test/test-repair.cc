@@ -216,6 +216,27 @@ void TestNoPheromoneIsLinkFailure(Checker& c) {
     }
 }
 
+void TestRepairTimerCancelled(Checker& c) {
+    // #86: a repair that ends with a route says so (Outcome::repairEnded), and
+    // its wait's timer is cancelled. On a scheduler that cannot cancel, the
+    // timer runs and changes nothing.
+    for (const bool cancels : {true, false}) {
+        Net net = fig41();
+        net.timers.cancels = cancels;
+        net.send(S, T);
+        net.cut(M, O);
+        net.send(S, T);  // M repairs, and the backward ant comes
+        c.check(!net.inter(M).repairing(T) && net.inter(M).table().find(T, 0.0) != nullptr,
+                "M's repair succeeded");
+        c.check(net.timers.pending() == (cancels ? 0u : 1u), "its timer is cancelled");
+        net.ants.clear();
+        net.advance(10.0);
+        c.check(net.repairTimersFired == (cancels ? 0 : 1), "and does not run");
+        c.check(net.ants.empty() && net.discarded.empty() && net.timers.pending() == 0,
+                "no error ant, nothing discarded, either way");
+    }
+}
+
 void TestRepairFailure(Checker& c) {
     // #5 (i), (l): T unreachable from M. After the wait (1 s, a transit M has
     // no estimate) each buffered source gets one error ant.
@@ -323,6 +344,17 @@ void TestRepairFailure(Checker& c) {
             .source = M, .destination = T, .target = U, .travelled = 0, .route = {M, U, T}};
         c.check(net.inter(M).routeData(zero, D).decisions.back().action == RouteAction::Drop,
                 "no hop travelled, from a neighbour: malformed");
+        // Resumed on a new route whose first hop fails, it is no more M's own
+        // than before: its hops still count.
+        net.link(P, R);
+        net.advance(1.0);
+        net.send(M, T);
+        const Outcome again = net.inter(M).resume(back);
+        c.check(again.decisions.back().action == RouteAction::Unicast && back.travelled == 2,
+                "a returned packet is resumed with the hops it had");
+        net.inter(M).onDataSendFailure(back, again.decisions.back().nextHop);
+        c.check(back.travelled == 1 && net.inter(M).discards(back, T),
+                "and still goes with a later repair");
     }
     {
         // A repair with no peripheral node to send to fails at once.
