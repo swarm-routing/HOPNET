@@ -29,10 +29,15 @@ hopnet.Set("ZoneRadius", UintegerValue(3));
 Set attributes before the simulation starts. Most are read once, then, and a
 later change has no effect, not even at a node's restart. Three also act
 later, on the packets the adapter holds: `RepairBufferCapacity`,
-`RepairBufferTimeout` and `PurgeHeldOnExpiry`. A value the core cannot run
-with is refused, by the attribute's checker or at the start. Without ns-3, set
-the field of `hopnet::core::Config` before constructing `IntraZone` and
-`InterZone`.
+`RepairBufferTimeout` and `PurgeHeldOnExpiry`. Do not change these during a
+run either: the timer that drops held packets is not set again at the change.
+After a shorter timeout, or after `PurgeHeldOnExpiry` is switched on, packets
+already held can stay past their timeout, until the old timer fires or the node
+next holds, resumes or discards packets or sends an internal ant.
+
+A value the core cannot run with is refused, by the attribute's checker or at
+the start. Without ns-3, set the field of `hopnet::core::Config` before
+constructing `IntraZone` and `InterZone`.
 
 ## Parameters
 
@@ -49,7 +54,7 @@ is the row of [fidelity.md](fidelity.md) that gives the reasons in full.
 | Name | Type | Default | Unit | Range | Source | Set by |
 |---|---|---|---|---|---|---|
 | `zoneRadius` | `int` | `2` | hops | 1 to 65535 | [W07] p. 36, p. 37; the thesis also ran 3, 4 and 5 ("Zone radius (hops)") | `ZoneRadius` |
-| `internalAntPeriod` | `Time` | `2.0` | s | > 0 | implementation choice: the thesis gives no period; half the ants of the 1 s that pilot 1 ran ([#5](https://github.com/swarm-routing/HOPNET/issues/5) (n); "Internal forward ant period") | `InternalAntPeriod` |
+| `internalAntPeriod` | `Time` | `2.0` | s | > 0, also once rounded to the simulator's time resolution (1 ns by default) | implementation choice: the thesis gives no period; half the ants of the 1 s that pilot 1 ran ([#5](https://github.com/swarm-routing/HOPNET/issues/5) (n); "Internal forward ant period") | `InternalAntPeriod` |
 | `allowedAntLoss` | `int` | `3` | internal-ant periods | ≥ 1 | implementation choice: the thesis gives no neighbour-loss rule ([#5](https://github.com/swarm-routing/HOPNET/issues/5) (p); Mechanisms, neighbour discovery) | `AllowedAntLoss` |
 | `epsilon` | `double` | `1.0` | none | > 0 | implementation choice: it scales every pheromone alike, so it moves no decision ([#4](https://github.com/swarm-routing/HOPNET/issues/4); "ε, the deposit scale in eqs. 4.1 and 4.3") | `Epsilon` |
 | `evaporation` | `double` | `0.20` | none | 0 to 1 | [W07] p. 33, the lower end of the 20–25 % it found suitable ("Evaporation rate E, this implementation") | `Evaporation` |
@@ -90,7 +95,7 @@ default; a program that uses `core/` alone can set the field.
 | Name | Type | Default | Unit | Range | Source | Set by |
 |---|---|---|---|---|---|---|
 | `historyCapacity` | `std::size_t` | `4096` | (source, SeqNo) entries | ≥ 1 | implementation choice: AntHocNet's history size ([#4](https://github.com/swarm-routing/HOPNET/issues/4); "Duplicate-suppression history size") | rebuild |
-| `maxPathLength` | `std::size_t` | `100` | nodes | ≥ 1; also the bound of the wire readers and of the hops a packet travels | implementation choice: AntHocNet's bound, above any path in the scenarios here ([#4](https://github.com/swarm-routing/HOPNET/issues/4); "Path cap of an ant") | rebuild |
+| `maxPathLength` | `std::size_t` | `100` | nodes | 1 to 65535, as the wire stores a route's node count and the hops as `u16`; also the bound of the wire readers and of the hops a packet travels | implementation choice: AntHocNet's bound, above any path in the scenarios here ([#4](https://github.com/swarm-routing/HOPNET/issues/4); "Path cap of an ant") | rebuild |
 | `intraRtCapacity` | `std::size_t` | `4096` | (neighbour, zone node) cells | ≥ 1 | implementation choice: about four times what the anchor's densest point needs ("IntraRT capacity (cells, neighbour × zone node)") | rebuild |
 | `interRtCapacity` | `std::size_t` | `4096` | destinations | ≥ 1 | implementation choice: the size of the history ("InterRT capacity (destinations)") | rebuild |
 
