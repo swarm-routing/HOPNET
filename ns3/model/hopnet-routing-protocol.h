@@ -24,11 +24,11 @@
 //    InterZone::routeData decides: Deliver (DataHeader off, to the transport),
 //    Unicast (DataHeader on, as the call left it, to the next hop), Queue (held
 //    here, Config::repairBufferCapacity packets, each never sent after
-//    Config::repairBufferTimeout and dropped at the next Hold, Resume or
-//    internal-ant tick after it (so held up to repairBufferTimeout +
-//    internalAntPeriod; with Config::purgeHeldOnExpiry, #305, at its expiry
-//    by a timer), offered to resume() when an InterRT route to its
-//    destination is stored, or, with Config::resumeOnZoneRoute (#304), when
+//    Config::repairBufferTimeout and dropped at its expiry by a timer
+//    (Config::purgeHeldOnExpiry, #305; off, at the next Hold, Resume or
+//    internal-ant tick after it, so held up to repairBufferTimeout +
+//    internalAntPeriod), offered to resume() when an InterRT route to its
+//    destination is stored or, with Config::resumeOnZoneRoute (#304), when
 //    an internal ant brings it into the IntraRT: Outcome::routeReady),
 //    Drop (through the stack's error callback);
 //    DiscardPending drops what is held for a destination;
