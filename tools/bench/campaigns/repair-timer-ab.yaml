@@ -22,12 +22,11 @@
 #     the ns-3 suite show it).
 #   - d_d99 is reported and decides nothing.
 #
-# BEFORE DISPATCH, fill in the two pins (each a 40-character commit):
-#   base  the merge commit of the PR that turned ResumeOnZoneRoute and
+# The two pins:
+#   base  #379's merge commit, which turned ResumeOnZoneRoute and
 #         PurgeHeldOnExpiry on by default (#304, #305);
-#   head  the fix's commit, whose core/ and ns3/ differ from base's by the fix
-#         alone (`git diff BASE HEAD -- core ns3`).
-# The placeholders below are not commits: `ns3-campaign` refuses the plan.
+#   head  the fix on `claude/repair-timer-id`, merged with base: core/ and ns3/
+#         differ by the fix and its tests alone (`git diff BASE HEAD -- core ns3`).
 # The dependencies are benchmark-cell.yml's at `ref`: do not merge a change to
 # them while this runs. To run it:
 #
@@ -46,11 +45,11 @@ workflow: benchmark-cell.yml
 program: routing-compare
 cap: 4
 control: base
-# ns3-image.lock's IMAGE_OPTIMIZED_DIGEST on 2026-12-26, as smoke.yaml's.
+# ns3-image.lock's IMAGE_OPTIMIZED_DIGEST on 2026-12-27, as smoke.yaml's.
 image: ghcr.io/swarm-routing/ns3-dev@sha256:05d9448b63152ced60fcbe46ddb65775e9e1113a45ee0890235027553ac59763
 pins:
-  base: {source_sha: BASE_MERGE_COMMIT_OF_THE_DEFAULTS_PR}
-  head: {source_sha: COMMIT_OF_THE_FIX}
+  base: {source_sha: c1c2afffa804fc97f6eac3ce39ca551d9beea974}
+  head: {source_sha: c80b5f39d07d03e611844f18d262da42ba132883}
 
 arms:
   base: ""
