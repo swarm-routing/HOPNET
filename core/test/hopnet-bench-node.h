@@ -167,7 +167,7 @@ private:
                 break;
             case RouteAction::DiscardPending:
                 std::erase_if(waiting_,
-                              [&](const Held& w) { return w.header.destination == d.nextHop; });
+                              [&](const Held& w) { return inter_.discards(w.header, d.nextHop); });
                 break;
             default:
                 break;
