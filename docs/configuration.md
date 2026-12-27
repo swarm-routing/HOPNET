@@ -33,7 +33,9 @@ later, on the packets the adapter holds: `RepairBufferCapacity`,
 run either: the timer that drops held packets is not set again at the change.
 After a shorter timeout, or after `PurgeHeldOnExpiry` is switched on, packets
 already held can stay past their timeout, until the old timer fires or the node
-next holds, resumes or discards packets or sends an internal ant.
+next holds or resumes packets or sends an internal ant, which drops the expired
+ones whether `PurgeHeldOnExpiry` is on or off. With it on, discarding packets
+also sets the timer again.
 
 A value the core cannot run with is refused, by the attribute's checker or at
 the start. Without ns-3, set the field of `hopnet::core::Config` before
