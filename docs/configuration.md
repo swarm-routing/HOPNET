@@ -26,10 +26,13 @@ HopnetHelper hopnet;
 hopnet.Set("ZoneRadius", UintegerValue(3));
 ```
 
-An attribute is read once, when the node starts: a later change has no
-effect. A value the core cannot run with is refused, by the attribute's
-checker or at that start. Without ns-3, set the field of
-`hopnet::core::Config` before constructing `IntraZone` and `InterZone`.
+Set attributes before the simulation starts. Most are read once, then, and a
+later change has no effect, not even at a node's restart. Three also act
+later, on the packets the adapter holds: `RepairBufferCapacity`,
+`RepairBufferTimeout` and `PurgeHeldOnExpiry`. A value the core cannot run
+with is refused, by the attribute's checker or at the start. Without ns-3, set
+the field of `hopnet::core::Config` before constructing `IntraZone` and
+`InterZone`.
 
 ## Parameters
 
