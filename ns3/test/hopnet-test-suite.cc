@@ -711,7 +711,7 @@ private:
 class InputGuardsTestCase : public TestCase {
 public:
     InputGuardsTestCase()
-        : TestCase("adapter: short UDP payloads and subnet broadcasts reach no header reader") {}
+        : TestCase("adapter: short UDP payloads, subnet broadcasts and data from no known hop") {}
 
 private:
     void DoRun() override {
@@ -747,12 +747,31 @@ private:
             udp.SetDestinationPort(9);
             b->AddHeader(udp);
             p1->RouteInput(b, h, devs.Get(1), ucb, mcb, lcb, ecb);
+            // A data packet from the radio with node 1 as its Source: without a
+            // previous hop it would pass for node 1's own (#386), so it is
+            // refused; with one the core decides.
+            h.SetDestination(Ipv4Address("10.1.0.3"));
+            auto at = [](const char* s) { return ToNodeAddress(Ipv4Address(s)); };
+            const ::hopnet::core::DataHeader claims{.source = at("10.1.0.2"),
+                                                    .destination = at("10.1.0.3"),
+                                                    .target = at("10.1.0.3"),
+                                                    .travelled = 1};
+            Ptr<Packet> d = Create<Packet>(16);
+            d->AddHeader(udp);
+            d = ns3::hopnet::AddDataHeader(d, 17, claims);
+            m_untaggedTaken = p1->RouteInput(d, h, devs.Get(1), ucb, mcb, lcb, ecb);
+            m_untaggedHeld = p1->Waiting();
+            d->AddPacketTag(SwarmPrevHopTag(Ipv4Address("10.1.0.1")));
+            m_taggedTaken = p1->RouteInput(d, h, devs.Get(1), ucb, mcb, lcb, ecb);
         });
         Simulator::Stop(MilliSeconds(10));
         Simulator::Run();
         Simulator::Destroy();
         NS_TEST_EXPECT_MSG_EQ(m_shortTaken, false, "the short packet is refused");
         NS_TEST_EXPECT_MSG_EQ(m_delivered, 1u, "the subnet broadcast delivered by the base");
+        NS_TEST_EXPECT_MSG_EQ(m_untaggedTaken, false, "no previous hop: refused");
+        NS_TEST_EXPECT_MSG_EQ(m_untaggedHeld, 0u, "and not held as this node's own");
+        NS_TEST_EXPECT_MSG_EQ(m_taggedTaken, true, "with one: taken");
     }
 
     void Unicast(Ptr<Ipv4Route>, Ptr<const Packet>, const Ipv4Header&) {}
@@ -761,6 +780,9 @@ private:
     void Error(Ptr<const Packet>, const Ipv4Header&, Socket::SocketErrno) {}
 
     bool m_shortTaken = true;
+    bool m_untaggedTaken = true;
+    bool m_taggedTaken = false;
+    uint32_t m_untaggedHeld = 1;
     uint32_t m_delivered = 0;
 };
 

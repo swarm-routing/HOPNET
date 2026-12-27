@@ -283,6 +283,10 @@ Outcome InterZone::onRepairTimeoutInner(NodeAddress dest, std::uint64_t repairId
     }
     repairs_.erase(it);
     out.decisions.push_back(Decision::discardPending(dest));
+    // The node's own packets stay (discards()). If an internal ant brought
+    // `dest` into the zone during the repair, its signal was held back then
+    // (onIntraZoneAnt): it comes now.
+    if (config_.resumeOnZoneRoute && intra_.table().minHops(dest)) out.routeReady = dest;
     return out;
 }
 

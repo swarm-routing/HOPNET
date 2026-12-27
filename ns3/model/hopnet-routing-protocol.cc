@@ -632,8 +632,14 @@ bool RoutingProtocol::RouteInput(Ptr<const Packet> p, const Ipv4Header& header,
         NS_LOG_DEBUG("no valid HOPNET data header on a data packet for " << dst);
         return false;
     }
+    // Every HOPNET sender stamps the tag. Without one the packet must not pass
+    // for this node's own: no previous hop is how the core knows those.
     SwarmPrevHopTag tag;
-    const Ipv4Address prev = p->PeekPacketTag(tag) ? tag.Get() : Ipv4Address();
+    if (!p->PeekPacketTag(tag) || tag.Get() == Ipv4Address()) {
+        NS_LOG_DEBUG("no previous hop on a data packet for " << dst);
+        return false;
+    }
+    const Ipv4Address prev = tag.Get();
     core::DataHeader h = lead->header;
     Data d{StripDataHeader(p, header.GetProtocol(), lead->size),
            header,
