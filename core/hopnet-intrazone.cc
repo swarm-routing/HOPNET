@@ -117,8 +117,10 @@ bool IntraZone::backwardRedundant(NodeAddress source) const {
 }
 
 Decision IntraZone::onInternalBackward(const Ant& ant, NodeAddress from) {
+    // Path is the forward ant's, so it starts at the node this ant answers.
     if (ant.source == kInvalidAddress || ant.source == self_ || ant.target != kInvalidAddress ||
-        ant.path.empty() || ant.path.back().node != self_ || ant.hops < 1 ||
+        ant.path.empty() || ant.path.back().node != self_ ||
+        ant.path.hops().front().node != ant.destination || ant.hops < 1 ||
         !positiveFinite(ant.time)) {
         return Decision::drop();
     }
