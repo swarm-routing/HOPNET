@@ -398,9 +398,8 @@ void RoutingProtocol::Process(const core::Outcome& o, uint32_t life, Data* data,
         if (data) DropData(*data);
         return;
     }
-    // Before the decisions: a trace one of them fires may hand this node a
-    // packet that starts the next repair for the same destination, whose timer
-    // is not the one that goes.
+    // By the repair's id: a trace may already have handed this node a packet
+    // that started the next repair for the same destination.
     if (const auto it = m_repairTimers.find(o.repairEnded); it != m_repairTimers.end()) {
         Timers().cancel(it->second);
         m_repairTimers.erase(it);
@@ -469,8 +468,8 @@ void RoutingProtocol::Process(const core::Outcome& o, uint32_t life, Data* data,
     if (o.repairFor != swarm::core::kInvalidAddress) {
         const swarm::core::NodeAddress dest = o.repairFor;
         const uint64_t id = o.repairId;
-        m_repairTimers[dest] = Timers().scheduleCancellable(o.repairWait, [this, dest, id] {
-            m_repairTimers.erase(dest);
+        m_repairTimers[id] = Timers().scheduleCancellable(o.repairWait, [this, dest, id] {
+            m_repairTimers.erase(id);
             if (m_inter) Handle([&] { return m_inter->onRepairTimeout(dest, id); });
         });
     }

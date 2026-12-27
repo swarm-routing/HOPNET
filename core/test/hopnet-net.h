@@ -192,10 +192,10 @@ private:
         }
         if (o.repairFor != kInvalidAddress) {
             const NodeAddress dest = o.repairFor;
-            repairTimers_[{at, dest}] =
+            repairTimers_[{at, o.repairId}] =
                 timers.scheduleCancellable(o.repairWait, [this, at, dest, id = o.repairId] {
                     ++repairTimersFired;
-                    repairTimers_.erase({at, dest});
+                    repairTimers_.erase({at, id});
                     emit(at, inter(at).onRepairTimeout(dest, id), nullptr);
                     run();
                 });
@@ -247,7 +247,7 @@ private:
     std::map<NodeAddress, FakeLinkState> link_;
     std::map<NodeAddress, std::unique_ptr<Node>> nodes_;
     std::deque<Frame> air_;
-    std::map<std::pair<NodeAddress, NodeAddress>, swarm::core::TimerHandle> repairTimers_;
+    std::map<std::pair<NodeAddress, std::uint64_t>, swarm::core::TimerHandle> repairTimers_;
     std::vector<QueryTimer> queryTimers_;
     Time queryNow_ = 0.0;  // the query timers' own clock: deadlines, not durations, order them
 };

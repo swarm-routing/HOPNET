@@ -193,9 +193,9 @@ private:
     /// The purge timer (kNoTimer: none is set) and when it fires.
     swarm::core::TimerHandle m_purgeTimer = swarm::core::kNoTimer;
     Time m_purgeDue;
-    /// The timer of each running local repair, per destination: at most
+    /// The timer of each running local repair, by its id: at most
     /// Config::interRtCapacity, as the core's repairs.
-    std::map<swarm::core::NodeAddress, swarm::core::TimerHandle> m_repairTimers;
+    std::map<uint64_t, swarm::core::TimerHandle> m_repairTimers;
     /// How many times the node went down (ClearState).
     uint32_t m_life = 0;
     /// Flood re-broadcasts waiting out their jitter (#306), at most
