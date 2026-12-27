@@ -906,6 +906,21 @@ void TestResumeOnZoneRoute(Checker& c) {
     a.seq = 2;
     c.check(net.inter(0).onReceive(a, 1).routeReady == kInvalidAddress,
             "a column already known: none");
+    // An internal backward ant ends its Path at the node it answers; one that
+    // does not is malformed: no cell, and nothing held goes on its word.
+    Ant b{.type = AntType::Backward,
+          .source = 3,
+          .destination = 7,
+          .seq = 1,
+          .hops = 1,
+          .time = 0.01,
+          .path = VisitedPath(100)};
+    b.path.push(0, 0.0);
+    const Outcome refused = net.inter(0).onReceive(b, 1);
+    c.check(refused.routeReady == kInvalidAddress, "a backward ant to another node: none");
+    c.check(!net.intra(0).table().minHops(3), "and no cell");
+    b.destination = 0;
+    c.check(net.inter(0).onReceive(b, 1).routeReady == 3, "the same ant to this node: routeReady");
 }
 
 void TestBordercastDiamond(Checker& c) {

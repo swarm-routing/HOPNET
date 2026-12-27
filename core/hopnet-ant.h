@@ -27,6 +27,7 @@
 #include "swarm-observer.h"
 #include "swarm-types.h"
 #include "swarm-visited-path.h"
+#include "swarm-wire.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -81,6 +82,35 @@ struct Ant {
 /// "1". The internal and the external backward ant share type 2, as on the
 /// wire.
 std::span<const swarm::core::KindName> kindNames();
+
+/// An ant's bytes before its Path entries (the layout above).
+inline constexpr std::size_t kAntFixedSize = 1 + 1 + 4 + 4 + 4 + 2 + 8 + 4 + 2 + 2;
+
+/// The length of `ant` on the wire.
+inline std::size_t wireSize(const Ant& ant) {
+    return kAntFixedSize + ant.path.size() * VisitedPath::kHopWireSize;
+}
+
+/// Writes the ant to any swarm-core writer: a vector's, a fixed buffer's
+/// (FixedWireWriter) or an ns-3 buffer's (BufferWireWriter), the same bytes.
+/// The Path is written as VisitedPath::write does, which takes a vector's
+/// writer only.
+template <typename Writer> void encode(const Ant& ant, swarm::core::WireFields<Writer>& w) {
+    w.version(kWireVersion);
+    w.u8(static_cast<std::uint8_t>(ant.type));
+    w.i32(ant.source);
+    w.i32(ant.destination);
+    w.u32(ant.seq);
+    w.u16(ant.hops);
+    w.f64(ant.time);
+    w.i32(ant.target);
+    w.u16(ant.travelled);
+    w.u16(static_cast<std::uint16_t>(ant.path.size()));
+    for (const auto& h : ant.path.hops()) {
+        w.i32(h.node);
+        w.f64(h.time);
+    }
+}
 
 /// Appends the encoded ant to `out`.
 void encode(const Ant& ant, std::vector<std::uint8_t>& out);

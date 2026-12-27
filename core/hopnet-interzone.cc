@@ -97,7 +97,6 @@ Outcome InterZone::routeDataInner(DataHeader& header, NodeAddress from) {
 
     if (from == kInvalidAddress) {  // from the local transport
         if (header.source != self) return one(Decision::drop());
-        header.travelled = 0;
         if (intra_.table().minHops(header.destination)) {  // inside the zone, [W07] p. 25
             header.route.clear();
             header.target = header.destination;
@@ -127,6 +126,8 @@ Outcome InterZone::routeDataInner(DataHeader& header, NodeAddress from) {
         return out;
     }
 
+    // Every sender counts its hop (sendData), so 0 from a neighbour is malformed.
+    if (header.travelled == 0) return one(Decision::drop());
     if (header.target == self) {  // a Path node: on toward the next one
         const auto it = std::find(header.route.begin(), header.route.end(), self);
         if (it == header.route.end() || std::next(it) == header.route.end()) {
@@ -461,6 +462,7 @@ Outcome InterZone::onExternalBackward(const Ant& ant, NodeAddress from) {
                 std::vector<Decision> ants =
                     repairSucceeded(rep->second, *table_.find(ant.source, now), ant);
                 repairs_.erase(rep);
+                out.repairEnded = ant.source;
                 if (!ants.empty()) out.decisions = std::move(ants);
             }
         }

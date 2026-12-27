@@ -216,6 +216,27 @@ void TestNoPheromoneIsLinkFailure(Checker& c) {
     }
 }
 
+void TestRepairTimerCancelled(Checker& c) {
+    // #86: a repair that ends with a route says so (Outcome::repairEnded), and
+    // its wait's timer is cancelled. On a scheduler that cannot cancel, the
+    // timer runs and changes nothing.
+    for (const bool cancels : {true, false}) {
+        Net net = fig41();
+        net.timers.cancels = cancels;
+        net.send(S, T);
+        net.cut(M, O);
+        net.send(S, T);  // M repairs, and the backward ant comes
+        c.check(!net.inter(M).repairing(T) && net.inter(M).table().find(T, 0.0) != nullptr,
+                "M's repair succeeded");
+        c.check(net.timers.pending() == (cancels ? 0u : 1u), "its timer is cancelled");
+        net.ants.clear();
+        net.advance(10.0);
+        c.check(net.repairTimersFired == (cancels ? 0 : 1), "and does not run");
+        c.check(net.ants.empty() && net.discarded.empty() && net.timers.pending() == 0,
+                "no error ant, nothing discarded, either way");
+    }
+}
+
 void TestRepairFailure(Checker& c) {
     // #5 (i), (l): T unreachable from M. After the wait (1 s, a transit M has
     // no estimate) each buffered source gets one error ant.
@@ -249,6 +270,91 @@ void TestRepairFailure(Checker& c) {
         c.check(!net.inter(S).table().find(T, 1.0) && !net.inter(A).table().find(T, 1.0),
                 "both sources' records for T are gone");
         c.check(net.antsOf(AntType::Notification).empty(), "no notification ant");
+    }
+    {
+        // #386: M's own packet for T waits for M's discovery, not for the
+        // repair, so the repair's end leaves it; it goes with the next route.
+        Net net = fig41(1, noWait());
+        net.send(S, T);
+        net.cut(M, O);
+        net.cut(P, R);
+        net.send(S, T);
+        net.advance(0.9);
+        net.send(M, T);
+        c.check(net.inter(M).repairing(T) && net.queued[M].size() == 2,
+                "S's packet and M's own wait at M");
+        net.advance(1.0);
+        c.check(!net.inter(M).repairing(T) && net.discarded[M] == 1 && net.queued[M].size() == 1 &&
+                    net.queued[M].front().source == M,
+                "the failed repair discards S's packet and keeps M's own");
+        net.link(P, R);
+        net.advance(0.9 + Config{}.discoveryRetryInterval);
+        net.delivered.clear();
+        net.send(M, T);
+        c.check(net.queued[M].empty() && net.delivered.size() == 2 &&
+                    net.delivered[0].second.source == M && net.delivered[1].second.source == M,
+                "M's next discovery delivers both of its packets");
+    }
+    {
+        // T comes into M's zone during the repair: the signal waits for the
+        // repair's end, when M's own packet leaves on the zone route at once.
+        for (const bool on : {true, false}) {
+            Config cfg = noWait();
+            cfg.resumeOnZoneRoute = on;
+            Net net = fig41(1, cfg);
+            net.send(S, T);
+            net.cut(M, O);
+            net.cut(P, R);
+            net.send(S, T);
+            net.advance(0.9);
+            net.send(M, T);
+            net.link(M, T);
+            net.period();
+            c.check(net.intra(M).table().minHops(T) && net.inter(M).repairing(T) &&
+                        net.queued[M].size() == 2,
+                    "T is in M's zone, the repair still runs, both packets wait");
+            net.delivered.clear();
+            net.advance(1.0);
+            c.check(net.discarded[M] == 1, "S's packet goes with the repair");
+            if (on)
+                c.check(net.queued[M].empty() && net.delivered.size() == 1 &&
+                            net.delivered[0].second.source == M,
+                        "and M's own reaches T at once");
+            else
+                c.check(net.queued[M].size() == 1 && net.delivered.empty(),
+                        "off (#304): M's own waits for an InterRT route");
+        }
+    }
+    {
+        // Only a packet that never left M is M's own: one from a neighbour with
+        // Source M (come back in a loop, or claiming it) goes with the repair,
+        // and one that claims to have travelled no hop is refused.
+        Net net = fig41(1, noWait());
+        net.send(S, T);
+        net.cut(M, O);
+        net.cut(P, R);
+        net.send(S, T);
+        DataHeader back{
+            .source = M, .destination = T, .target = U, .travelled = 1, .route = {M, U, T}};
+        const Outcome o = net.inter(M).routeData(back, D);
+        c.check(net.inter(M).repairing(T) && o.decisions.back().action == RouteAction::Queue &&
+                    net.inter(M).discards(back, T),
+                "a returned packet is held for the repair and goes with it");
+        DataHeader zero{
+            .source = M, .destination = T, .target = U, .travelled = 0, .route = {M, U, T}};
+        c.check(net.inter(M).routeData(zero, D).decisions.back().action == RouteAction::Drop,
+                "no hop travelled, from a neighbour: malformed");
+        // Resumed on a new route whose first hop fails, it is no more M's own
+        // than before: its hops still count.
+        net.link(P, R);
+        net.advance(1.0);
+        net.send(M, T);
+        const Outcome again = net.inter(M).resume(back);
+        c.check(again.decisions.back().action == RouteAction::Unicast && back.travelled == 2,
+                "a returned packet is resumed with the hops it had");
+        net.inter(M).onDataSendFailure(back, again.decisions.back().nextHop);
+        c.check(back.travelled == 1 && net.inter(M).discards(back, T),
+                "and still goes with a later repair");
     }
     {
         // A repair with no peripheral node to send to fails at once.
@@ -319,15 +425,25 @@ void TestRepairFailure(Checker& c) {
         c.check(o.querySource == kInvalidAddress && o.decisions.front().message &&
                     o.decisions.front().message->target == R,
                 "the repair's own ant leaves at once: its origin never waits (#5 (t))");
-        clock.set(0.05);
-        c.check(z.onRepairTimeout(T).decisions.empty() && z.repairing(T),
-                "an early timer does nothing");
-        clock.set(0.1);
-        const Outcome late = z.onRepairTimeout(T);
+        // A simulator rounds the timer to its resolution: it can fire just
+        // before 0.1 s, and still ends the repair (#362).
+        clock.set(std::nextafter(0.1, 0.0));
+        const Outcome late = z.onRepairTimeout(T, o.repairId);
         c.check(!z.repairing(T) && late.decisions.back().action == RouteAction::DiscardPending &&
                     late.decisions.back().nextHop == T,
                 "the wait over: the buffered packets for T are discarded");
-        c.check(z.onRepairTimeout(T).decisions.empty(), "a second timer finds nothing");
+        c.check(z.onRepairTimeout(T, o.repairId).decisions.empty(), "a second timer finds nothing");
+        // A timer left from an ended repair ends no later one, however late.
+        storeRoute(z, {M, U, T}, 5, U, 0.02);
+        DataHeader h2{
+            .source = S, .destination = T, .target = U, .travelled = 3, .route = {S, D, M, U, T}};
+        const Outcome next = z.onDataSendFailure(h2, U);
+        c.check(next.repairFor == T && next.repairId != o.repairId, "a new repair, a new id");
+        clock.set(9.0);
+        c.check(z.onRepairTimeout(T, o.repairId).decisions.empty() && z.repairing(T),
+                "the earlier repair's timer does nothing");
+        c.check(!z.onRepairTimeout(T, next.repairId).decisions.empty() && !z.repairing(T),
+                "its own ends it");
     }
     {
         // At the source the repair is its own discovery (#5 (i)): no

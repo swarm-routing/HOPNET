@@ -165,6 +165,39 @@ private:
         NS_TEST_EXPECT_MSG_EQ(ns3::hopnet::ReadDataHeader(q, 0, 2).has_value(), false,
                               "a route over the cap");
 
+        // The same bytes as the core's codec, which core/test pins (#86).
+        std::vector<uint8_t> coded;
+        ::hopnet::core::encode(a, coded);
+        NS_TEST_EXPECT_MSG_EQ((Bytes(p) == coded), true, "the ant's bytes are the codec's");
+        coded.clear();
+        ::hopnet::core::encode(h, coded);
+        const std::vector<uint8_t> inPacket = Bytes(q);
+        NS_TEST_EXPECT_MSG_EQ(std::equal(coded.begin(), coded.end(), inPacket.begin()), true,
+                              "the data header's bytes are the codec's");
+
+        // At the Path cap both fit their stack buffers; one more is refused.
+        for (const std::size_t n : {kCap, kCap + 1}) {
+            auto wide = h;
+            wide.route.assign(n, 0x0A010001);
+            Ant deep = a;
+            deep.path = swarm::core::VisitedPath(n);
+            for (std::size_t i = 0; i < n; ++i)
+                deep.path.push(0x0A010001, 0.001);
+            coded.clear();
+            ::hopnet::core::encode(deep, coded);
+            NS_TEST_EXPECT_MSG_EQ((Bytes(ns3::hopnet::MakeAntPacket(deep)) == coded), true,
+                                  "written either way, a Path of " << n);
+            const auto deepBack = ns3::hopnet::DecodeAntPacket(FromBytes(coded), n);
+            NS_TEST_EXPECT_MSG_EQ(deepBack.has_value(), n == kCap, "an ant's Path of " << n);
+            Ptr<Packet> wq = ns3::hopnet::AddDataHeader(payload, 0, wide);
+            NS_TEST_EXPECT_MSG_EQ(ns3::hopnet::ReadDataHeader(wq, 0, n).has_value(), n == kCap,
+                                  "a route of " << n);
+            ns3::hopnet::DataHeader wideBack;
+            NS_TEST_EXPECT_MSG_EQ(wq->RemoveHeader(wideBack), 17u + 4u * n,
+                                  "ns3::Header consumes it whole");
+            NS_TEST_EXPECT_MSG_EQ(wideBack.IsValid(), n == kCap, "and says whether it is valid");
+        }
+
         // UDP: the header rides right after the UDP header, so a reader of the
         // ports (the harness's control count) still sees the data port.
         Ptr<Packet> datagram = Create<Packet>(64);
@@ -711,7 +744,7 @@ private:
 class InputGuardsTestCase : public TestCase {
 public:
     InputGuardsTestCase()
-        : TestCase("adapter: short UDP payloads and subnet broadcasts reach no header reader") {}
+        : TestCase("adapter: short UDP payloads, subnet broadcasts and data from no known hop") {}
 
 private:
     void DoRun() override {
@@ -747,12 +780,31 @@ private:
             udp.SetDestinationPort(9);
             b->AddHeader(udp);
             p1->RouteInput(b, h, devs.Get(1), ucb, mcb, lcb, ecb);
+            // A data packet from the radio with node 1 as its Source: without a
+            // previous hop it would pass for node 1's own (#386), so it is
+            // refused; with one the core decides.
+            h.SetDestination(Ipv4Address("10.1.0.3"));
+            auto at = [](const char* s) { return ToNodeAddress(Ipv4Address(s)); };
+            const ::hopnet::core::DataHeader claims{.source = at("10.1.0.2"),
+                                                    .destination = at("10.1.0.3"),
+                                                    .target = at("10.1.0.3"),
+                                                    .travelled = 1};
+            Ptr<Packet> d = Create<Packet>(16);
+            d->AddHeader(udp);
+            d = ns3::hopnet::AddDataHeader(d, 17, claims);
+            m_untaggedTaken = p1->RouteInput(d, h, devs.Get(1), ucb, mcb, lcb, ecb);
+            m_untaggedHeld = p1->Waiting();
+            d->AddPacketTag(SwarmPrevHopTag(Ipv4Address("10.1.0.1")));
+            m_taggedTaken = p1->RouteInput(d, h, devs.Get(1), ucb, mcb, lcb, ecb);
         });
         Simulator::Stop(MilliSeconds(10));
         Simulator::Run();
         Simulator::Destroy();
         NS_TEST_EXPECT_MSG_EQ(m_shortTaken, false, "the short packet is refused");
         NS_TEST_EXPECT_MSG_EQ(m_delivered, 1u, "the subnet broadcast delivered by the base");
+        NS_TEST_EXPECT_MSG_EQ(m_untaggedTaken, false, "no previous hop: refused");
+        NS_TEST_EXPECT_MSG_EQ(m_untaggedHeld, 0u, "and not held as this node's own");
+        NS_TEST_EXPECT_MSG_EQ(m_taggedTaken, true, "with one: taken");
     }
 
     void Unicast(Ptr<Ipv4Route>, Ptr<const Packet>, const Ipv4Header&) {}
@@ -761,6 +813,9 @@ private:
     void Error(Ptr<const Packet>, const Ipv4Header&, Socket::SocketErrno) {}
 
     bool m_shortTaken = true;
+    bool m_untaggedTaken = true;
+    bool m_taggedTaken = false;
+    uint32_t m_untaggedHeld = 1;
     uint32_t m_delivered = 0;
 };
 
@@ -794,6 +849,7 @@ struct FieldRun {
     uint32_t received = 0;
     uint32_t receivedAfterBreak = 0;         ///< sent at or after the last Move
     std::vector<int64_t> receivedAt;         ///< when each packet was received
+    std::set<uint64_t> receivedUids;         ///< and its uid
     std::map<NodeKind, uint64_t> antTx;      ///< AntTx (node, core::AntType byte)
     std::map<NodeKind, uint64_t> antRx;      ///< ControlRx (node, kind)
     std::map<NodeKind, uint64_t> decisions;  ///< DataDecision (node, RouteAction)
@@ -853,6 +909,11 @@ public:
         m_extra.push_back(t);
         return *this;
     }
+    /// A packet of node `node`'s own to the flow's destination at `t`.
+    Field& SendFrom(double t, uint32_t node) {
+        m_own.emplace_back(t, node);
+        return *this;
+    }
     /// At `t`, node `node` moves to `to`: its links to nodes now out of range break.
     Field& Move(double t, uint32_t node, Vector to) {
         m_moves.push_back({t, node, to});
@@ -896,6 +957,13 @@ public:
     /// the core reports before the ant is sent, of the first ant from `t` on.
     Field& CrashInControlTx(double t, uint32_t node) {
         m_crashIn = {t, node, kInControlTx, 0.0};
+        return *this;
+    }
+    /// Inside the AntTx trace of node `node`'s first notification ant, which a
+    /// repair's end sends, node `away` moves 10 km off and a data packet arrives
+    /// from node 0 whose next Path node is unknown: it starts the next repair.
+    Field& RepairAgainInNotification(uint32_t node, uint32_t away) {
+        m_repairAgain = {node, away};
         return *this;
     }
     /// Node `node` crashes for good inside the AntOverheard trace of the first
@@ -955,6 +1023,7 @@ public:
 
         m_run = FieldRun{};
         m_crashArmed = m_crashIn.has_value();
+        m_repairAgainArmed = m_repairAgain.has_value();
         m_nodes = nodes;
         m_dst = m_dstIndex >= 0 ? ifs.GetAddress(static_cast<uint32_t>(m_dstIndex))
                                 : Ipv4Address("10.1.0.250");
@@ -987,6 +1056,10 @@ public:
             Simulator::Schedule(Seconds(m_start + m_interval * k), &Field::Send, this);
         for (double t : m_extra)
             Simulator::Schedule(Seconds(t), &Field::Send, this);
+        for (const auto& [t, node] : m_own) {
+            Ptr<Socket> s = Socket::CreateSocket(nodes.Get(node), UdpSocketFactory::GetTypeId());
+            Simulator::Schedule(Seconds(t), [this, s] { SendOn(s); });
+        }
         for (const auto& m : m_moves) {
             Ptr<MobilityModel> mm = nodes.Get(m.node)->GetObject<MobilityModel>();
             Simulator::Schedule(Seconds(m.t), [mm, to = m.to] { mm->SetPosition(to); });
@@ -1082,7 +1155,37 @@ private:
         ++m_run.antTx[{Index(node), type}];
         m_run.firstAntTx.try_emplace({Index(node), type}, Now());
         Log(node, "tx ant " + std::to_string(type) + (broadcast ? " bcast" : " ucast"));
+        if (m_repairAgainArmed && Index(node) == m_repairAgain->first && type == kNotification) {
+            m_repairAgainArmed = false;
+            InjectUnroutable(Index(node), m_repairAgain->second);
+        }
         MaybeCrash(Index(node), type);
+    }
+    void InjectUnroutable(uint32_t node, uint32_t away) {
+        m_nodes.Get(away)->GetObject<MobilityModel>()->SetPosition(Vector(20000.0, 0.0, 0.0));
+        auto at = [](uint32_t i) {
+            return ToNodeAddress(Ipv4Address(Ipv4Address("10.1.0.1").Get() + i));
+        };
+        const auto dst = static_cast<uint32_t>(m_dstIndex);
+        const ::hopnet::core::DataHeader h{.source = at(0),
+                                           .destination = at(dst),
+                                           .target = at(98),
+                                           .travelled = 1,
+                                           .route = {at(0), at(node), at(98), at(dst)}};
+        Ptr<Packet> p = Create<Packet>(16);
+        UdpHeader udp;
+        udp.SetSourcePort(49153);
+        udp.SetDestinationPort(kDataPort);
+        p->AddHeader(udp);
+        p = ns3::hopnet::AddDataHeader(p, 17, h);
+        p->AddPacketTag(SwarmPrevHopTag(Ipv4Address("10.1.0.1")));
+        Ipv4Header ip;
+        ip.SetSource(Ipv4Address("10.1.0.1"));
+        ip.SetDestination(m_dst);
+        ip.SetProtocol(17);
+        ip.SetTtl(64);
+        Ptr<Node> n = m_nodes.Get(node);
+        Proto(node)->RouteInput(p, ip, n->GetDevice(0), {}, {}, {}, {});
     }
     void ControlTx(std::string node, uint8_t, bool, uint32_t) {
         MaybeCrash(Index(node), kInControlTx);
@@ -1138,16 +1241,18 @@ private:
         Log(node, "drop data");
         MaybeCrash(Index(node), kInDrop);
     }
-    void Send() {
+    void Send() { SendOn(m_srcSocket); }
+    void SendOn(Ptr<Socket> socket) {
         ++m_run.sent;
         Ptr<Packet> p = Create<Packet>(64);
         m_run.sentUids.push_back(p->GetUid());
-        m_srcSocket->SendTo(p, 0, InetSocketAddress(m_dst, kDataPort));
+        socket->SendTo(p, 0, InetSocketAddress(m_dst, kDataPort));
     }
     void Receive(Ptr<Socket> s) {
         while (Ptr<Packet> p = s->Recv()) {
             ++m_run.received;
             m_run.receivedAt.push_back(Now());
+            m_run.receivedUids.insert(p->GetUid());
             if (Simulator::Now() >= m_breakAt) ++m_run.receivedAfterBreak;
             if (m_resentUids.count(p->GetUid())) ++m_run.resentDelivered;
             Log(std::to_string(m_dstIndex), "rx data");
@@ -1162,12 +1267,15 @@ private:
     double m_interval = 1;
     uint32_t m_packets = 0;
     std::vector<double> m_extra;
+    std::vector<std::pair<double, uint32_t>> m_own;
     std::vector<Moved> m_moves;
     std::vector<Restarted> m_restarts;
     std::vector<Operated> m_lifecycle;
     std::optional<CrashedIn> m_crashIn;
     std::optional<uint32_t> m_downBeforeRun;
     bool m_crashArmed = false;
+    std::optional<std::pair<uint32_t, uint32_t>> m_repairAgain;  ///< (node, away)
+    bool m_repairAgainArmed = false;
     std::vector<std::pair<double, uint32_t>> m_checkpoints;
 
     FieldRun m_run;
@@ -1310,7 +1418,14 @@ public:
 
 private:
     void DoRun() override {
+        // The second wait is no whole number of nanoseconds: its timer is
+        // rounded down, so it fires before the wait in doubles is over (#362).
+        for (const double wait : {::hopnet::core::Config{}.repairTimeout, 1.0000000004})
+            Run(wait);
+    }
+    void Run(double repairTimeout) {
         Field f = RepairField(false);
+        f.With("RepairTimeout", DoubleValue(repairTimeout));
         FieldRun r;
         HOPNET_RUN_TWICE(f, 1, 12.0, r);
         NS_TEST_ASSERT_MSG_EQ(r.sent, 40u, "packets sent");
@@ -1323,8 +1438,7 @@ private:
         NS_TEST_ASSERT_MSG_EQ((r.firstDecision.count({1, kDiscardPending})), 1u, "and is given up");
         const int64_t wait =
             r.firstDecision.at({1, kDiscardPending}) - r.firstDecision.at({1, kQueue});
-        NS_TEST_EXPECT_MSG_EQ(wait,
-                              Seconds(::hopnet::core::Config{}.repairTimeout).GetNanoSeconds(),
+        NS_TEST_EXPECT_MSG_EQ(wait, Seconds(repairTimeout).GetNanoSeconds(),
                               "after Config::repairTimeout");
         NS_TEST_ASSERT_MSG_EQ((r.firstAntTx.count({1, kError})), 1u, "node 1 sends an error ant");
         NS_TEST_EXPECT_MSG_EQ((r.firstAntTx.at({1, kError})),
@@ -1342,6 +1456,67 @@ private:
         NS_TEST_EXPECT_MSG_EQ(removed, true, "node 0 removes its record on the error ant");
         NS_TEST_EXPECT_MSG_EQ(r.interRt[0], 0u, "and holds none at the end");
         NS_TEST_EXPECT_MSG_EQ(r.receivedAfterBreak, 0u, "nothing reaches node 4 after the break");
+    }
+};
+
+/// #86: a repair that ends cancels its own timer only. The notification ant it
+/// sends starts the next repair for the same destination from inside a trace;
+/// nothing answers that one, so its timer must still end it.
+class RepairAgainInsideTraceTestCase : public TestCase {
+public:
+    RepairAgainInsideTraceTestCase()
+        : TestCase("failure: a repair started while another ends keeps its timer") {}
+
+private:
+    void DoRun() override {
+        Field f = RepairField(true);
+        f.Flow(0, 4, 3.0, 0.2, 16).RepairAgainInNotification(1, 7);  // the last at 6.0 s
+        FieldRun r;
+        HOPNET_RUN_TWICE(f, 1, 9.0, r);
+        const auto ended = r.firstAntTx.find({1, kNotification});
+        const auto gaveUp = r.firstDecision.find({1, kDiscardPending});
+        NS_TEST_ASSERT_MSG_EQ((ended != r.firstAntTx.end()), true, "a repair succeeds");
+        NS_TEST_ASSERT_MSG_EQ((gaveUp != r.firstDecision.end()), true, "the next one ends");
+        // The runner goes on after a failed ASSERT.
+        if (ended == r.firstAntTx.end() || gaveUp == r.firstDecision.end()) return;
+        NS_TEST_EXPECT_MSG_EQ(gaveUp->second - ended->second,
+                              Seconds(::hopnet::core::Config{}.repairTimeout).GetNanoSeconds(),
+                              "at its wait");
+        NS_TEST_EXPECT_MSG_EQ(r.waiting[1], 0u, "nothing left waiting at node 1");
+    }
+};
+
+/// #386: a failed repair at node 1 drops the packets it held for node 0 and
+/// keeps node 1's own, which waits for node 1's discovery. The detour (node 7)
+/// appears later, and node 1's next discovery delivers both of its packets.
+class RepairFailsKeepsOwnTestCase : public TestCase {
+public:
+    RepairFailsKeepsOwnTestCase()
+        : TestCase("failure: a failed local repair keeps the node's own packets") {}
+
+private:
+    void DoRun() override {
+        Field f = RepairField(true);
+        f.With("RepairBufferTimeout", DoubleValue(10.0))
+            .Flow(0, 4, 3.0, 0.2, 17)  // the last at 6.2 s
+            .Move(0.0, 7, Vector(20000.0, 0.0, 0.0))
+            .Move(8.0, 7, Vector(600.0, -240.0, 0.0))
+            .SendFrom(6.5, 1)
+            .SendFrom(12.5, 1)
+            .Sample(6.9, 1)
+            .Sample(7.9, 1);
+        FieldRun r;
+        HOPNET_RUN_TWICE(f, 1, 15.0, r);
+        NS_TEST_ASSERT_MSG_EQ(r.sentUids.size(), 19u, "packets sent");
+        NS_TEST_ASSERT_MSG_EQ((r.firstDecision.count({1, kDiscardPending})), 1u, "the repair ends");
+        NS_TEST_EXPECT_MSG_GT((r.samples[{6.9, 1}].waiting), 1u,
+                              "node 1 holds its own packet and node 0's");
+        NS_TEST_EXPECT_MSG_EQ((r.samples[{7.9, 1}].waiting), 1u, "then only its own");
+        NS_TEST_EXPECT_MSG_GT(r.routeErrorDrops[1], 0u, "node 0's are dropped");
+        for (const std::size_t own : {17u, 18u})
+            NS_TEST_EXPECT_MSG_EQ(r.receivedUids.count(r.sentUids[own]), 1u,
+                                  "node 1's own packets arrive");
+        NS_TEST_EXPECT_MSG_EQ(r.waiting[1], 0u, "nothing left waiting at node 1");
     }
 };
 
@@ -1845,6 +2020,8 @@ public:
         AddTestCase(new RerouteTestCase, TestCase::Duration::QUICK);
         AddTestCase(new RepairSucceedsTestCase, TestCase::Duration::QUICK);
         AddTestCase(new RepairFailsTestCase, TestCase::Duration::QUICK);
+        AddTestCase(new RepairFailsKeepsOwnTestCase, TestCase::Duration::QUICK);
+        AddTestCase(new RepairAgainInsideTraceTestCase, TestCase::Duration::QUICK);
         AddTestCase(new HeldQueueBoundsTestCase, TestCase::Duration::QUICK);
         AddTestCase(new HeldPurgeRestartTestCase, TestCase::Duration::QUICK);
         AddTestCase(new RelayRestartTestCase, TestCase::Duration::QUICK);

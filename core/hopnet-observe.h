@@ -26,18 +26,15 @@
 #include "swarm-route-decision.h"
 
 #include <cstdint>
-#include <vector>
 
 namespace hopnet::core {
 
 using swarm::core::IRouterObserver;
 using swarm::core::RouteAction;
 
-/// The length of `ant` on the wire.
+/// The length of `ant` on the wire, as an observer takes it.
 inline std::uint32_t encodedSize(const Ant& ant) {
-    std::vector<std::uint8_t> bytes;
-    encode(ant, bytes);
-    return static_cast<std::uint32_t>(bytes.size());
+    return static_cast<std::uint32_t>(wireSize(ant));
 }
 
 /// The kind an observer sees for `ant`: its wire type byte.

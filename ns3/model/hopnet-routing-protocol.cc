@@ -325,7 +325,8 @@ void RoutingProtocol::ClearState() {
     // or flags a pending one starts over, and a tick under way is the last of
     // its chain (InternalAntTick).
     ++m_life;
-    m_purgeArmed = false;
+    m_purgeTimer = swarm::core::kNoTimer;
+    m_repairTimers.clear();
     m_jitteredBroadcasts = 0;
     std::deque<Held> held;
     held.swap(m_waiting);
@@ -397,6 +398,13 @@ void RoutingProtocol::Process(const core::Outcome& o, uint32_t life, Data* data,
         if (data) DropData(*data);
         return;
     }
+    // Before the decisions: a trace one of them fires may hand this node a
+    // packet that starts the next repair for the same destination, whose timer
+    // is not the one that goes.
+    if (const auto it = m_repairTimers.find(o.repairEnded); it != m_repairTimers.end()) {
+        Timers().cancel(it->second);
+        m_repairTimers.erase(it);
+    }
     bool handled = false;  // a call decides once about the packet in hand
     for (const auto& d : o.decisions) {
         if (life != m_life) break;
@@ -460,8 +468,10 @@ void RoutingProtocol::Process(const core::Outcome& o, uint32_t life, Data* data,
     }
     if (o.repairFor != swarm::core::kInvalidAddress) {
         const swarm::core::NodeAddress dest = o.repairFor;
-        Timers().schedule(o.repairWait, [this, dest] {
-            if (m_inter) Handle([&] { return m_inter->onRepairTimeout(dest); });
+        const uint64_t id = o.repairId;
+        m_repairTimers[dest] = Timers().scheduleCancellable(o.repairWait, [this, dest, id] {
+            m_repairTimers.erase(dest);
+            if (m_inter) Handle([&] { return m_inter->onRepairTimeout(dest, id); });
         });
     }
     if (o.querySource != swarm::core::kInvalidAddress) {  // #5 (t)
@@ -510,36 +520,47 @@ void RoutingProtocol::Hold(const Data& data, const core::DataHeader& header) {
 
 void RoutingProtocol::ArmPurge() {
     // m_waiting is oldest first (Hold appends; Resume and Discard keep the
-    // order), so the front expires first. A packet is past its timeout once
+    // order), so the front expires first; a timer set for a packet that has
+    // left the front is stale and goes. A packet is past its timeout once
     // Now() - since exceeds it (PurgeWaiting), hence one time step after (a
     // nanosecond at ns-3's default resolution; never zero at a coarser one).
-    if (!m_purgeHeldOnExpiry || m_purgeArmed || m_waiting.empty()) return;
-    const Time due = m_waiting.front().since + Seconds(m_repairBufferTimeout) + TimeStep(1);
-    m_purgeArmed = true;
-    Timers().schedule((due - Simulator::Now()).GetSeconds(), [this] {
-        m_purgeArmed = false;
+    if (!m_purgeHeldOnExpiry) return;
+    const Time due = m_waiting.empty()
+                         ? Time()
+                         : m_waiting.front().since + Seconds(m_repairBufferTimeout) + TimeStep(1);
+    if (m_purgeTimer != swarm::core::kNoTimer) {
+        if (due == m_purgeDue) return;
+        Timers().cancel(m_purgeTimer);
+        m_purgeTimer = swarm::core::kNoTimer;
+    }
+    if (m_waiting.empty()) return;
+    m_purgeDue = due;
+    m_purgeTimer = Timers().scheduleCancellable((due - Simulator::Now()).GetSeconds(), [this] {
+        m_purgeTimer = swarm::core::kNoTimer;
         PurgeWaiting();
         ArmPurge();
     });
 }
 
-std::vector<RoutingProtocol::Held> RoutingProtocol::TakeHeld(swarm::core::NodeAddress dest) {
+template <typename Match>
+std::vector<RoutingProtocol::Held> RoutingProtocol::TakeHeld(Match match) {
     std::vector<Held> taken;
     for (auto it = m_waiting.begin(); it != m_waiting.end();) {
-        if (it->header->destination == dest) {
+        if (match(*it->header)) {
             taken.push_back(std::move(*it));
             it = m_waiting.erase(it);
         } else {
             ++it;
         }
     }
+    ArmPurge();
     return taken;
 }
 
 void RoutingProtocol::Resume(swarm::core::NodeAddress dest) {
     PurgeWaiting();
     const uint32_t life = m_life;
-    for (Held& h : TakeHeld(dest)) {
+    for (Held& h : TakeHeld([dest](const core::DataHeader& h) { return h.destination == dest; })) {
         if (life != m_life) {  // a callback took the node down: the rest goes too
             DropData(h.data);
             continue;
@@ -550,7 +571,10 @@ void RoutingProtocol::Resume(swarm::core::NodeAddress dest) {
 }
 
 void RoutingProtocol::Discard(swarm::core::NodeAddress dest) {
-    for (const Held& h : TakeHeld(dest))
+    if (!m_inter) return;
+    // Taken out first: an error callback may take the node down (ClearState).
+    for (const Held& h :
+         TakeHeld([this, dest](const core::DataHeader& h) { return m_inter->discards(h, dest); }))
         DropData(h.data);
 }
 
@@ -627,8 +651,14 @@ bool RoutingProtocol::RouteInput(Ptr<const Packet> p, const Ipv4Header& header,
         NS_LOG_DEBUG("no valid HOPNET data header on a data packet for " << dst);
         return false;
     }
+    // Every HOPNET sender stamps the tag. Without one the packet must not pass
+    // for this node's own: no previous hop is how the core knows those.
     SwarmPrevHopTag tag;
-    const Ipv4Address prev = p->PeekPacketTag(tag) ? tag.Get() : Ipv4Address();
+    if (!p->PeekPacketTag(tag) || tag.Get() == Ipv4Address()) {
+        NS_LOG_DEBUG("no previous hop on a data packet for " << dst);
+        return false;
+    }
+    const Ipv4Address prev = tag.Get();
     core::DataHeader h = lead->header;
     Data d{StripDataHeader(p, header.GetProtocol(), lead->size),
            header,
