@@ -592,6 +592,16 @@ void TestNodeReset(Checker& c) {
     c.check(before > 0 && net.inter(T).acceptedSeq(S) > before &&
                 net.delivered.size() == delivered + 1,
             "S's first discovery after a restart is a new generation at T");
+
+    // I repairs again. The repair ids went on too: the timer of its repair
+    // from before the reset (id 1) does not end this one.
+    net.cut(I, M);
+    net.send(S, T);
+    c.check(net.inter(I).repairing(T), "I starts a repair after its reset");
+    c.check(net.inter(I).onRepairTimeout(T, 1).decisions.empty() && net.inter(I).repairing(T),
+            "a timer from before the reset does nothing to it");
+    c.check(!net.inter(I).onRepairTimeout(T, 2).decisions.empty() && !net.inter(I).repairing(T),
+            "its own, the second id, ends it");
 }
 
 void TestNodeResetLateAnts(Checker& c) {

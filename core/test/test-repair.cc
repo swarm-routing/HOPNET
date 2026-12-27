@@ -272,6 +272,30 @@ void TestRepairFailure(Checker& c) {
         c.check(net.antsOf(AntType::Notification).empty(), "no notification ant");
     }
     {
+        // #386: M's own packet for T waits for M's discovery, not for the
+        // repair, so the repair's end leaves it; it goes with the next route.
+        Net net = fig41(1, noWait());
+        net.send(S, T);
+        net.cut(M, O);
+        net.cut(P, R);
+        net.send(S, T);
+        net.advance(0.9);
+        net.send(M, T);
+        c.check(net.inter(M).repairing(T) && net.queued[M].size() == 2,
+                "S's packet and M's own wait at M");
+        net.advance(1.0);
+        c.check(!net.inter(M).repairing(T) && net.discarded[M] == 1 && net.queued[M].size() == 1 &&
+                    net.queued[M].front().source == M,
+                "the failed repair discards S's packet and keeps M's own");
+        net.link(P, R);
+        net.advance(0.9 + Config{}.discoveryRetryInterval);
+        net.delivered.clear();
+        net.send(M, T);
+        c.check(net.queued[M].empty() && net.delivered.size() == 2 &&
+                    net.delivered[0].second.source == M && net.delivered[1].second.source == M,
+                "M's next discovery delivers both of its packets");
+    }
+    {
         // A repair with no peripheral node to send to fails at once.
         FakeClock clock;
         FakeLinkState link;

@@ -31,7 +31,8 @@
 //    destination is stored or, with Config::resumeOnZoneRoute (#304), when
 //    an internal ant brings it into the IntraRT: Outcome::routeReady),
 //    Drop (through the stack's error callback);
-//    DiscardPending drops what is held for a destination;
+//    DiscardPending drops what is held for a destination, but the node's own
+//    packets (InterZone::discards, #386);
 //  - a local repair's wait: InterZone::onRepairTimeout after repairWait, the
 //    timer cancelled when the repair ends first (Outcome::repairEnded);
 //  - a bordercast's query-processing delay (#5 (t)): InterZone::onQueryDelay
@@ -177,8 +178,9 @@ private:
     void Hold(const Data& data, const core::DataHeader& header);
     void Resume(swarm::core::NodeAddress dest);
     void Discard(swarm::core::NodeAddress dest);
-    /// Takes the packets held for `dest` out of the queue, oldest first.
-    std::vector<Held> TakeHeld(swarm::core::NodeAddress dest);
+    /// Takes the held packets whose header `match` accepts out of the queue,
+    /// oldest first.
+    template <typename Match> std::vector<Held> TakeHeld(Match match);
     void DropOldest();
     void PurgeWaiting();
     /// With Config::purgeHeldOnExpiry (#305): a timer for the oldest held
