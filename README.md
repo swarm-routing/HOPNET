@@ -85,8 +85,14 @@ In full: [docs/architecture.md](docs/architecture.md).
 - `Evaporation` (default 0.2): how fast older pheromone fades with each ant.
 - `RouteLifetime` (default 3 s): how long an unused route between zones is kept.
 
+Each is an ns-3 attribute, set on the command line. The Quick start's run with a
+larger zone:
+
 ```bash
---ns3::hopnet::RoutingProtocol::ZoneRadius=3
+docker run --rm -v "$PWD:/src/hopnet:ro" -v "$PWD/../swarm-adapter-ns3:/src/swarm-adapter-ns3:ro" \
+    ghcr.io/swarm-routing/ns3-dev:latest-debug \
+    ns3-build-contrib --run "hopnet-example --seed=1 --ns3::hopnet::RoutingProtocol::ZoneRadius=3" \
+    swarm-core=/src/swarm-adapter-ns3 hopnet=/src/hopnet/ns3
 ```
 
 Every parameter, its default and where it comes from:

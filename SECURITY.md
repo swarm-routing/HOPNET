@@ -34,13 +34,19 @@ workflow (`swarm-routing/.github` `reusable-release.yml`, called by
 CycloneDX SBOM (`hopnet-X.Y.Z.cdx.json`) and signed SLSA build provenance
 (`hopnet-X.Y.Z.intoto.jsonl`, and the Sigstore bundle `hopnet-X.Y.Z.sigstore.json`
 for offline checks). To check a download, with the
-[GitHub CLI](https://cli.github.com/):
+[GitHub CLI](https://cli.github.com/), set `VERSION` to the
+[release](https://github.com/swarm-routing/HOPNET/releases) you downloaded and
+run, in the folder that holds the archive and `SHA256SUMS`:
 
 ```bash
-sha256sum -c SHA256SUMS --ignore-missing
-gh attestation verify hopnet-X.Y.Z.tar.gz --repo swarm-routing/HOPNET \
+VERSION=0.3.0
+grep -F " hopnet-${VERSION}.tar.gz" SHA256SUMS | sha256sum -c -
+gh attestation verify "hopnet-${VERSION}.tar.gz" --repo swarm-routing/HOPNET \
   --signer-workflow swarm-routing/.github/.github/workflows/reusable-release.yml
 ```
+
+The checksum step checks the archive's own line, so it fails when the archive is
+missing or renamed.
 
 The signer is the org's reusable workflow, not this repository, hence
 `--signer-workflow`.
