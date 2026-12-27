@@ -10,11 +10,27 @@ org-wide policy is [swarm-routing/.github SECURITY.md](https://github.com/swarm-
 code guarantees. A protocol: its wire-format decoder (org invariant 3). A
 tool: the parsers of files it reads. If nothing parses untrusted input, say
 so in one line. -->
-Nothing in this repository parses untrusted input yet.
+The two decoders of what another node sends: `core/hopnet-ant.cc` `decode` for
+an ant and `core/hopnet-data.cc` `decodeData` for the header every unicast data
+packet carries. The ns-3 adapter reaches them through `DecodeAntPacket` (each
+payload on the control port, and each ant overheard) and `ReadDataHeader` (each
+unicast data packet from a neighbour), both in `ns3/model/hopnet-header.cc`.
+Broadcast and multicast data carry no HOPNET header. The decoders read with
+`swarm-core`'s bounds-checked little-endian readers and refuse a wrong version
+byte, an ant of unknown type, a Path or route longer than the configured cap
+(100 nodes) and a short buffer; an ant with trailing bytes is refused too (org
+invariant 3). What is refused is dropped and changes no routing state. Roundtrip
+and seeded fuzz tests cover both, in `core/test/` and `ns3/test/`.
 
 ## Known, by-design limitations (out of scope)
 
-None recorded yet.
+- **HOPNET has no authentication** (Wang, 2007): ants and data headers are
+  unauthenticated. A node in radio range can forge an ant, and so pheromone or
+  an InterRT route, forge the route a data header carries, or drop the traffic
+  it relays. The secure variants are planned work
+  ([swarm-routing/.github#272](https://github.com/swarm-routing/.github/issues/272)),
+  not a property of this release.
+- A simulation protocol for ns-3, not a network stack for real radios.
 
 <!-- org-sync:begin reporting -->
 ## Reporting a vulnerability
