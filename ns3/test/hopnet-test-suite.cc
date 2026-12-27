@@ -794,6 +794,7 @@ struct FieldRun {
     uint32_t received = 0;
     uint32_t receivedAfterBreak = 0;         ///< sent at or after the last Move
     std::vector<int64_t> receivedAt;         ///< when each packet was received
+    std::set<uint64_t> receivedUids;         ///< and its uid
     std::map<NodeKind, uint64_t> antTx;      ///< AntTx (node, core::AntType byte)
     std::map<NodeKind, uint64_t> antRx;      ///< ControlRx (node, kind)
     std::map<NodeKind, uint64_t> decisions;  ///< DataDecision (node, RouteAction)
@@ -851,6 +852,11 @@ public:
     /// One more flow packet at `t`, besides Flow's.
     Field& SendAt(double t) {
         m_extra.push_back(t);
+        return *this;
+    }
+    /// A packet of node `node`'s own to the flow's destination at `t`.
+    Field& SendFrom(double t, uint32_t node) {
+        m_own.emplace_back(t, node);
         return *this;
     }
     /// At `t`, node `node` moves to `to`: its links to nodes now out of range break.
@@ -987,6 +993,10 @@ public:
             Simulator::Schedule(Seconds(m_start + m_interval * k), &Field::Send, this);
         for (double t : m_extra)
             Simulator::Schedule(Seconds(t), &Field::Send, this);
+        for (const auto& [t, node] : m_own) {
+            Ptr<Socket> s = Socket::CreateSocket(nodes.Get(node), UdpSocketFactory::GetTypeId());
+            Simulator::Schedule(Seconds(t), [this, s] { SendOn(s); });
+        }
         for (const auto& m : m_moves) {
             Ptr<MobilityModel> mm = nodes.Get(m.node)->GetObject<MobilityModel>();
             Simulator::Schedule(Seconds(m.t), [mm, to = m.to] { mm->SetPosition(to); });
@@ -1138,16 +1148,18 @@ private:
         Log(node, "drop data");
         MaybeCrash(Index(node), kInDrop);
     }
-    void Send() {
+    void Send() { SendOn(m_srcSocket); }
+    void SendOn(Ptr<Socket> socket) {
         ++m_run.sent;
         Ptr<Packet> p = Create<Packet>(64);
         m_run.sentUids.push_back(p->GetUid());
-        m_srcSocket->SendTo(p, 0, InetSocketAddress(m_dst, kDataPort));
+        socket->SendTo(p, 0, InetSocketAddress(m_dst, kDataPort));
     }
     void Receive(Ptr<Socket> s) {
         while (Ptr<Packet> p = s->Recv()) {
             ++m_run.received;
             m_run.receivedAt.push_back(Now());
+            m_run.receivedUids.insert(p->GetUid());
             if (Simulator::Now() >= m_breakAt) ++m_run.receivedAfterBreak;
             if (m_resentUids.count(p->GetUid())) ++m_run.resentDelivered;
             Log(std::to_string(m_dstIndex), "rx data");
@@ -1162,6 +1174,7 @@ private:
     double m_interval = 1;
     uint32_t m_packets = 0;
     std::vector<double> m_extra;
+    std::vector<std::pair<double, uint32_t>> m_own;
     std::vector<Moved> m_moves;
     std::vector<Restarted> m_restarts;
     std::vector<Operated> m_lifecycle;
@@ -1348,6 +1361,40 @@ private:
         NS_TEST_EXPECT_MSG_EQ(removed, true, "node 0 removes its record on the error ant");
         NS_TEST_EXPECT_MSG_EQ(r.interRt[0], 0u, "and holds none at the end");
         NS_TEST_EXPECT_MSG_EQ(r.receivedAfterBreak, 0u, "nothing reaches node 4 after the break");
+    }
+};
+
+/// #386: a failed repair at node 1 drops the packets it held for node 0 and
+/// keeps node 1's own, which waits for node 1's discovery. The detour (node 7)
+/// appears later, and node 1's next discovery delivers both of its packets.
+class RepairFailsKeepsOwnTestCase : public TestCase {
+public:
+    RepairFailsKeepsOwnTestCase()
+        : TestCase("failure: a failed local repair keeps the node's own packets") {}
+
+private:
+    void DoRun() override {
+        Field f = RepairField(true);
+        f.With("RepairBufferTimeout", DoubleValue(10.0))
+            .Flow(0, 4, 3.0, 0.2, 17)  // the last at 6.2 s
+            .Move(0.0, 7, Vector(20000.0, 0.0, 0.0))
+            .Move(8.0, 7, Vector(600.0, -240.0, 0.0))
+            .SendFrom(6.5, 1)
+            .SendFrom(12.5, 1)
+            .Sample(6.9, 1)
+            .Sample(7.9, 1);
+        FieldRun r;
+        HOPNET_RUN_TWICE(f, 1, 15.0, r);
+        NS_TEST_ASSERT_MSG_EQ(r.sentUids.size(), 19u, "packets sent");
+        NS_TEST_ASSERT_MSG_EQ((r.firstDecision.count({1, kDiscardPending})), 1u, "the repair ends");
+        NS_TEST_EXPECT_MSG_GT((r.samples[{6.9, 1}].waiting), 1u,
+                              "node 1 holds its own packet and node 0's");
+        NS_TEST_EXPECT_MSG_EQ((r.samples[{7.9, 1}].waiting), 1u, "then only its own");
+        NS_TEST_EXPECT_MSG_GT(r.routeErrorDrops[1], 0u, "node 0's are dropped");
+        for (const std::size_t own : {17u, 18u})
+            NS_TEST_EXPECT_MSG_EQ(r.receivedUids.count(r.sentUids[own]), 1u,
+                                  "node 1's own packets arrive");
+        NS_TEST_EXPECT_MSG_EQ(r.waiting[1], 0u, "nothing left waiting at node 1");
     }
 };
 
@@ -1851,6 +1898,7 @@ public:
         AddTestCase(new RerouteTestCase, TestCase::Duration::QUICK);
         AddTestCase(new RepairSucceedsTestCase, TestCase::Duration::QUICK);
         AddTestCase(new RepairFailsTestCase, TestCase::Duration::QUICK);
+        AddTestCase(new RepairFailsKeepsOwnTestCase, TestCase::Duration::QUICK);
         AddTestCase(new HeldQueueBoundsTestCase, TestCase::Duration::QUICK);
         AddTestCase(new HeldPurgeRestartTestCase, TestCase::Duration::QUICK);
         AddTestCase(new RelayRestartTestCase, TestCase::Duration::QUICK);

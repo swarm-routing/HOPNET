@@ -186,8 +186,10 @@ private:
                 ++drops[at];
                 break;
             case RouteAction::DiscardPending:
-                discarded[at] += static_cast<int>(std::erase_if(
-                    queued[at], [&](const DataHeader& q) { return q.destination == d.nextHop; }));
+                discarded[at] +=
+                    static_cast<int>(std::erase_if(queued[at], [&](const DataHeader& q) {
+                        return inter(at).discards(q, d.nextHop);
+                    }));
                 break;
             default:
                 break;
