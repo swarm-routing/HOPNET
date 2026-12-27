@@ -88,7 +88,7 @@ public:
             if (due == timers_.end()) break;
             const Timer fire = *due;
             timers_.erase(due);
-            emit(fire.node, inter(fire.node).onRepairTimeout(fire.dest), nullptr);
+            emit(fire.node, inter(fire.node).onRepairTimeout(fire.dest, fire.id), nullptr);
             run();
         }
     }
@@ -133,6 +133,7 @@ private:
     struct Timer {
         Time at;
         NodeAddress node, dest;
+        std::uint64_t id;
     };
     struct QueryTimer {
         Time at;  // deadline on queryNow_
@@ -185,15 +186,17 @@ private:
                 ++drops[at];
                 break;
             case RouteAction::DiscardPending:
-                discarded[at] += static_cast<int>(std::erase_if(
-                    queued[at], [&](const DataHeader& q) { return q.destination == d.nextHop; }));
+                discarded[at] +=
+                    static_cast<int>(std::erase_if(queued[at], [&](const DataHeader& q) {
+                        return inter(at).discards(q, d.nextHop);
+                    }));
                 break;
             default:
                 break;
             }
         }
         if (o.repairFor != kInvalidAddress)
-            timers_.push_back({clock_.now() + o.repairWait, at, o.repairFor});
+            timers_.push_back({clock_.now() + o.repairWait, at, o.repairFor, o.repairId});
         if (o.querySource != kInvalidAddress) {
             queryWaits.emplace_back(at, o.queryWait);
             queryTimers_.push_back({queryNow_ + o.queryWait, at, o.querySource, o.querySeq});

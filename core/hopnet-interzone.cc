@@ -127,6 +127,8 @@ Outcome InterZone::routeDataInner(DataHeader& header, NodeAddress from) {
         return out;
     }
 
+    // Every sender counts its hop (sendData), so 0 from a neighbour is malformed.
+    if (header.travelled == 0) return one(Decision::drop());
     if (header.target == self) {  // a Path node: on toward the next one
         const auto it = std::find(header.route.begin(), header.route.end(), self);
         if (it == header.route.end() || std::next(it) == header.route.end()) {
