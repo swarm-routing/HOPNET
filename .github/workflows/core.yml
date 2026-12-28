@@ -36,7 +36,7 @@ jobs:
         with:
           egress-policy: audit
       # a docs-only change skips the steps below; the check still reports (swarm-routing/.github#581)
-      - uses: swarm-routing/.github/.github/actions/changes@f7a52b1f7cbb7b364eef1cbd8ec7c1cb40c5b33a # main@2026-12-28
+      - uses: swarm-routing/.github/.github/actions/changes@ed65d89b6d107f68f392cec1941bc1b31573d1e0 # main@2026-12-28
         id: changes
         timeout-minutes: 2
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -54,7 +54,7 @@ jobs:
       - name: vcpkg (swarm-routing/.github#489)
         if: steps.changes.outputs.docs-only != 'true'
         id: vcpkg
-        uses: swarm-routing/.github/.github/actions/setup-vcpkg@f7a52b1f7cbb7b364eef1cbd8ec7c1cb40c5b33a # main@2026-12-28
+        uses: swarm-routing/.github/.github/actions/setup-vcpkg@ed65d89b6d107f68f392cec1941bc1b31573d1e0 # main@2026-12-28
         timeout-minutes: 8
         with:
           # The NuGet cache needs mono on the runner (28-50 s to install); the
@@ -123,7 +123,7 @@ jobs:
         with:
           egress-policy: audit
       # a docs-only change skips the steps below; the check still reports (swarm-routing/.github#581)
-      - uses: swarm-routing/.github/.github/actions/changes@f7a52b1f7cbb7b364eef1cbd8ec7c1cb40c5b33a # main@2026-12-28
+      - uses: swarm-routing/.github/.github/actions/changes@ed65d89b6d107f68f392cec1941bc1b31573d1e0 # main@2026-12-28
         id: changes
         timeout-minutes: 2
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
