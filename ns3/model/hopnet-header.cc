@@ -110,6 +110,9 @@ Ptr<Packet> MakeAntPacket(const core::Ant& ant) {
 }
 
 std::optional<core::Ant> DecodeAntPacket(Ptr<const Packet> p, std::size_t maxPathLength) {
+    // Here too: a VisitedPath's capacity is one at least, the cap may be 0.
+    if (p && p->GetSize() > core::kAntFixedSize + maxPathLength * core::VisitedPath::kHopWireSize)
+        return std::nullopt;
     std::optional<core::Ant> ant(core::Ant{.path = core::VisitedPath(maxPathLength)});
     if (!DecodeAntPacket(p, *ant)) ant.reset();
     return ant;

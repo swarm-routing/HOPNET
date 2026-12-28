@@ -71,7 +71,7 @@ every campaign runs on the org's shared pins: ns3-dev 3.49-optimized by digest
 (`sha256:63dd729d…`, `smoke.yaml`'s `image`, swarm-routing/.github's `ns3-image.lock`) and routing-bench at sim-tools
 `c0b3238` (with the NS3-001 AODV guard); the pilots' 3.48 cells stay the
 record (`docs/anchor-verdict.md`). Campaign plans live in
-`tools/bench/campaigns/` and run through `ns3-campaign` (swarm-routing/ns3-tools
+`tools/bench/campaigns/` and run through `ns3-campaign` (swarm-routing/sim-tools
 `python/ns3_tool/change_plan.py`; its docstring is the plan format).
 `smoke.yaml` is the change-test smoke: HOPNET at a PR's head against its base,
 two families (`grid-rwp`, `static-mesh`), 20 paired seeds. For a PR that
@@ -80,7 +80,7 @@ and head commits in `pins`, then:
 
 ```bash
 pip install pyyaml                                    # a YAML plan needs PyYAML
-C="python3 ../ns3-tools/python/ns3_tool/campaign.py"   # or ns3-campaign (pip install ../ns3-tools/python)
+C="python3 ../sim-tools/python/ns3_tool/campaign.py"   # or ns3-campaign (pip install ../sim-tools/python); ../sim-tools: docs/development.md
 $C plan P.yaml                                        # every job; dispatches nothing
 $C dispatch P.yaml --cap 4                            # resumable: re-run until every label is logged
 $C status P.yaml --brief                              # poll lightly (15 min)
