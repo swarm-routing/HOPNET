@@ -85,7 +85,8 @@ In full: [docs/architecture.md](docs/architecture.md).
   zone.
 - `Evaporation` (default 0.2, repo choice: the low end of the thesis's 20–25 %,
   p. 33): when an ant adds pheromone for one next hop, the share that the other next
-  hops toward the same node lose.
+  hops toward the same node lose (with `SkipRedundantBackward` on, default off, a
+  direct link to that node loses none).
 - `RouteLifetime` (default 3 s, repo choice): how long an unused route between zones
   is kept.
 

@@ -762,6 +762,23 @@ void TestTravelledBound(Checker& c) {
     h.travelled = 5;
     c.check(z.routeData(h, S).decisions[0].action == RouteAction::Unicast && h.travelled == 6,
             "below the bound it goes on");
+    {
+        // The wire counts hops in a u16: a cap above it acts as 65535, or the
+        // count would wrap and the packet would never stop (#394).
+        Config wide;
+        wide.maxPathLength = 65536;
+        IntraZone wideIntra(wide, C, clock, link, rng);
+        InterZone w(wide, wideIntra, clock);
+        neighbours(wideIntra, {S, D});
+        h.travelled = 65534;
+        c.check(w.routeData(h, S).decisions[0].action == RouteAction::Unicast &&
+                    h.travelled == 65535,
+                "a cap above the wire's u16: the last hop it can count");
+        c.check(w.routeData(h, S).decisions[0].action == RouteAction::Drop && h.travelled == 65535,
+                "and the packet stops there");
+        ant.travelled = 65535;
+        c.check(w.onReceive(ant, S).decisions[0].action == RouteAction::Drop, "so does an ant");
+    }
 }
 
 void TestInterZoneMalformed(Checker& c) {

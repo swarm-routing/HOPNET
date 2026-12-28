@@ -50,6 +50,9 @@ InterZone::InterZone(const Config& config, IntraZone& intra, const IClock& clock
     : config_(config), intra_(intra), clock_(clock), observer_(observer),
       table_(config.interRtCapacity, config.routeLifetime, observer),
       bordercast_(config.historyCapacity) {
+    // The wire counts route nodes and hops in a u16; an ant's Path (VisitedPath)
+    // bounds itself.
+    config_.maxPathLength = std::min(config_.maxPathLength, VisitedPath::kMaxCapacity);
     intra_.trackInterRt(&table_);
 }
 
