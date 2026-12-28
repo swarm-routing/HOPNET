@@ -75,6 +75,26 @@ void TestWireFailsClosed(Checker& c) {
     c.check(decode(good, 3).has_value(), "a Path at the cap decodes");
 }
 
+void TestWireDecodeReuse(Checker& c) {
+    // #86: decoding into an ant again takes nothing from the one before, and
+    // no new storage unless its Path is longer.
+    const Ant a = sampleAnt();
+    Ant shorter = a;
+    shorter.path = VisitedPath(100);
+    shorter.path.push(9, 0.25);
+    Ant out{.path = VisitedPath(100)};
+    c.check(decode(bytesOf(a), out) && bytesOf(out) == bytesOf(a), "into an empty ant");
+    const auto* storage = out.path.hops().data();
+    c.check(decode(bytesOf(shorter), out) && out == shorter, "a shorter Path, nothing left over");
+    auto cut = bytesOf(a);
+    cut.pop_back();
+    c.check(!decode(cut, out), "a truncated frame fails");
+    c.check(decode(bytesOf(a), out) && bytesOf(out) == bytesOf(a), "after a frame that failed");
+    c.check(out.path.hops().data() == storage, "in the same storage");
+    Ant tight{.path = VisitedPath(2)};
+    c.check(!decode(bytesOf(a), tight), "the ant's own cap holds");
+}
+
 void TestWireFuzz(Checker& c) {
     SeededRng rng(20261110);
     int decoded = 0;

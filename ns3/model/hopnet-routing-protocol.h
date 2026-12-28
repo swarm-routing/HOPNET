@@ -203,6 +203,11 @@ private:
     std::map<uint64_t, swarm::core::TimerHandle> m_repairTimers;
     /// How many times the node went down (ClearState).
     uint32_t m_life = 0;
+    /// The last ant and data header received, kept for the storage of their
+    /// Path and route (#86). A receive moves it out and, once handled, back, so
+    /// one inside another only finds no storage to reuse.
+    struct Received;
+    std::unique_ptr<Received> m_received;
     /// The calls into the core that are running (InCore), and how many resets
     /// of it are due or running: until there is none, the core takes nothing in.
     uint32_t m_coreCalls = 0;

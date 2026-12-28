@@ -119,6 +119,12 @@ void encode(const Ant& ant, std::vector<std::uint8_t>& out);
 /// type, a Path longer than `maxPathLength`, a short buffer or trailing bytes.
 std::optional<Ant> decode(std::span<const std::uint8_t> bytes, std::size_t maxPathLength);
 
+/// As above, into `out`, whose Path's capacity is the cap: false where the
+/// other gives nullopt, and `out` is then not to be read. The Path keeps its
+/// storage, so a caller that decodes into one ant again and again allocates
+/// only for a Path longer than any before (#86).
+bool decode(std::span<const std::uint8_t> bytes, Ant& out);
+
 }  // namespace hopnet::core
 
 #endif  // HOPNET_CORE_ANT_H

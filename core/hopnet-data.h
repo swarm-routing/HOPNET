@@ -78,6 +78,10 @@ void encode(const DataHeader& header, std::vector<std::uint8_t>& out);
 std::optional<DataHeader> decodeData(std::span<const std::uint8_t> bytes,
                                      std::size_t maxRouteLength);
 
+/// As above, into `out`: false where the other gives nullopt, and `out` is
+/// then not to be read. The route keeps its storage, as the ant's Path does.
+bool decodeData(std::span<const std::uint8_t> bytes, std::size_t maxRouteLength, DataHeader& out);
+
 }  // namespace hopnet::core
 
 #endif  // HOPNET_CORE_DATA_H

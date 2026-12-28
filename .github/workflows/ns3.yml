@@ -9,13 +9,13 @@ name: ns-3
 # (report-only, to Codecov), determinism, clang-format and licence headers.
 # SonarQube Cloud (sonar-project.properties) takes the coverage once its project
 # uses CI-based analysis; until then the scan skips with a warning. routing-bench
-# (swarm-routing/ns3-tools) is built beside it so the harness arm
+# (swarm-routing/sim-tools) is built beside it so the harness arm
 # (ns3/helper/hopnet-bench-arms.cc) compiles and runs.
 #
 # core/ also builds alone against the same swarm-core release, from its vcpkg
 # port (core.yml; swarm-routing/.github#489). This module builds on the same release (the tag in `dependencies`,
 # and in core-deps below); `canary-dependencies` builds on swarm-core and
-# ns3-tools main in one non-blocking leg on push, schedule and dispatch, never on
+# sim-tools main in one non-blocking leg on push, schedule and dispatch, never on
 # a PR (swarm-routing/.github#411). The `swarm-core / pin` check keeps every tag
 # on the lock's (swarm-routing/ns3-swarm-core#134).
 on:
@@ -53,17 +53,17 @@ jobs:
       # non-blocking canary leg, outside PRs (swarm-routing/.github#411)
       dependencies: |
         swarm-core=swarm-routing/swarm-adapter-ns3@v2.2.4
-        routing-bench=swarm-routing/ns3-tools@v1.0.0:ns3/routing-bench
+        routing-bench=swarm-routing/sim-tools@v1.3.0:ns3/routing-bench
       canary-dependencies: |
         swarm-core=swarm-routing/swarm-adapter-ns3@main
-        routing-bench=swarm-routing/ns3-tools@main:ns3/routing-bench
+        routing-bench=swarm-routing/sim-tools@main:ns3/routing-bench
       ns3-versions: ${{ inputs.ns3-versions || '["latest"]' }}
       profiles: ${{ inputs.ns3-versions != '' && inputs.profiles || '["debug", "sanitized"]' }}
       # Older images may predate these options: automatic `latest` legs only.
       strict-warnings: ${{ inputs.ns3-versions == '' }}
       coverage: ${{ inputs.ns3-versions == '' }}
       sonar: ${{ inputs.ns3-versions == '' }}
-      # The delivery smoke through the harness, as ns3-tools runs its stock arms.
+      # The delivery smoke through the harness, as sim-tools runs its stock arms.
       run: routing-compare --scenario=paper --nNodes=20 --time=30 --runs=1 --protocols=hopnet
       determinism: hopnet-example --seed={seed}
       dual-roots: 'core/'
