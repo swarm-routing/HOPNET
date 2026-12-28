@@ -49,6 +49,10 @@ This builds the module and simulates a small mobile network. It ends with one
 `##FLOW##` line per flow (packets sent and received) and a `##TOTAL##` line with the
 delivery ratio and the ants sent. The same seed gives the same output.
 
+To change the code, open the repository as a dev container (GitHub Codespaces,
+VS Code): it builds the module and runs its tests
+([how](docs/development.md#docker-and-dev-containers)).
+
 ## How it works
 
 ```mermaid
