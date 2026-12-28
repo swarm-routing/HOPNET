@@ -35,16 +35,17 @@ ns3/        contrib module `hopnet` (GPL-2.0-only), compiling core/ on swarm-cor
                                    links broken mid-flow: re-route, local repair, held queue (#95)
 docs/       fidelity sheet (thesis section -> implementation), parameters with sources and the unknowns; anchor-verdict.md (the written infeasibility verdict, 2026-11-14; confirmed on ns-3.49, 2026-12-22)
 tools/bench/campaigns/  campaign plans: smoke.yaml (the change-test smoke against the base), pilot.yaml (the anchor's 5-seed pilot `pilot-1`, #5), pilot-2.yaml (the same after readings (n)–(r), ADR-0002), pilot-3.yaml (the same after readings (s) and (t), ADR-0002 amendment), anchor-confirm-349b.yaml (the verdict's confirmation on ns-3.49, #302; cells in results/cells/anchor-confirm-349b/)
+.devcontainer/   devcontainer.json (ns3-dev:latest-debug, pinned by digest) and post-create.sh: clones ns3.yml's dependencies beside the checkout, builds hopnet, runs its suite (#154)
 .github/workflows/benchmark-cell.yml   one benchmark cell at a pinned source_sha (reusable-benchmark-cell.yml, build mode); dispatched by ns3-campaign
 ```
 
 ## Build & verify
 
-CI today is `.github/workflows/core.yml` (`core-test`: `core/` with strict warnings as errors and ctest, clang-tidy with the org `.clang-tidy` (findings as errors), again under ASan + UBSan; `core-format`: clang-format-18 with the org style), plus the licence, org-sync and PR-title checks, and `.github/workflows/ns3.yml`: [`reusable-ns3-ci.yml`](https://github.com/swarm-routing/.github/blob/main/.github/workflows/reusable-ns3-ci.yml) builds `ns3/` in `ns3-dev:latest-{debug,sanitized}` with strict warnings and coverage (Sonar off until the repository has a project, swarm-routing/.github#104), with `dependencies: swarm-core=swarm-routing/swarm-adapter-ns3@<a swarm-adapter-ns3 release>` and `routing-bench=swarm-routing/ns3-tools@<an ns3-tools release>:ns3/routing-bench` (releases; the same at `@main` in `canary-dependencies`, a non-blocking leg outside PRs), runs `test.py -s hopnet`, `routing-compare --scenario=paper --nNodes=20 --time=30 --runs=1 --protocols=hopnet` as the delivery smoke and `hopnet-example --seed={seed}` as the determinism program. Locally:
+CI today is `.github/workflows/core.yml` (`core-test`: `core/` with strict warnings as errors and ctest, clang-tidy with the org `.clang-tidy` (findings as errors), again under ASan + UBSan; `core-format`: clang-format-18 with the org style), plus the licence, org-sync and PR-title checks, and `.github/workflows/ns3.yml`: [`reusable-ns3-ci.yml`](https://github.com/swarm-routing/.github/blob/main/.github/workflows/reusable-ns3-ci.yml) builds `ns3/` in `ns3-dev:latest-{debug,sanitized}` with strict warnings and coverage (and the SonarQube Cloud scan, `sonar-project.properties`, which skips with a warning until its project uses CI-based analysis, #140), with `dependencies: swarm-core=swarm-routing/swarm-adapter-ns3@<a swarm-adapter-ns3 release>` and `routing-bench=swarm-routing/ns3-tools@<an ns3-tools release>:ns3/routing-bench` (releases; the same at `@main` in `canary-dependencies`, a non-blocking leg outside PRs), runs `test.py -s hopnet`, `routing-compare --scenario=paper --nNodes=20 --time=30 --runs=1 --protocols=hopnet` as the delivery smoke and `hopnet-example --seed={seed}` as the determinism program. Locally:
 
 ```bash
 make core-test VCPKG_ROOT=/path/to/vcpkg   # core/ alone: cmake -S core -B build/core -DCMAKE_TOOLCHAIN_FILE=$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake, build, ctest
-cmake -S core -B build/sanitized -DHOPNET_CORE_SANITIZE=ON -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" && cmake --build build/sanitized && ctest --test-dir build/sanitized   # as CI
+cmake -S core -B build/sanitized -DHOPNET_CORE_SANITIZE=ON -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" && cmake --build build/sanitized && ctest --test-dir build/sanitized --no-tests=error   # as CI
 cmake -S core -B build/local -DSWARM_CORE_DIR=/path/to/swarm-core/core   # a local swarm-core instead of the port
 make help    # the org's standard target names: build, test, lint, format, check, clean, shell, ci
 make check   # everything CI gates on
@@ -70,7 +71,7 @@ every campaign runs on the org's shared pins: ns3-dev 3.49-optimized by digest
 (`sha256:63dd729d…`, `smoke.yaml`'s `image`, swarm-routing/.github's `ns3-image.lock`) and routing-bench at sim-tools
 `c0b3238` (with the NS3-001 AODV guard); the pilots' 3.48 cells stay the
 record (`docs/anchor-verdict.md`). Campaign plans live in
-`tools/bench/campaigns/` and run through `ns3-campaign` (swarm-routing/ns3-tools
+`tools/bench/campaigns/` and run through `ns3-campaign` (swarm-routing/sim-tools
 `python/ns3_tool/change_plan.py`; its docstring is the plan format).
 `smoke.yaml` is the change-test smoke: HOPNET at a PR's head against its base,
 two families (`grid-rwp`, `static-mesh`), 20 paired seeds. For a PR that
@@ -79,7 +80,7 @@ and head commits in `pins`, then:
 
 ```bash
 pip install pyyaml                                    # a YAML plan needs PyYAML
-C="python3 ../ns3-tools/python/ns3_tool/campaign.py"   # or ns3-campaign (pip install ../ns3-tools/python)
+C="python3 ../sim-tools/python/ns3_tool/campaign.py"   # or ns3-campaign (pip install ../sim-tools/python); ../sim-tools: docs/development.md
 $C plan P.yaml                                        # every job; dispatches nothing
 $C dispatch P.yaml --cap 4                            # resumable: re-run until every label is logged
 $C status P.yaml --brief                              # poll lightly (15 min)

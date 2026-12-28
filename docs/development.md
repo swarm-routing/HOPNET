@@ -37,14 +37,14 @@ The ns-3 build also needs swarm-routing/swarm-adapter-ns3 (the ns-3 module
 git clone https://github.com/swarm-routing/HOPNET.git
 git clone --branch "$(sed -n 's#.*swarm-core=swarm-routing/swarm-adapter-ns3@\(v[^[:space:]]*\).*#\1#p' HOPNET/.github/workflows/ns3.yml | head -1)" \
     https://github.com/swarm-routing/swarm-adapter-ns3.git
-# only for the comparison harness ("Run"): ns3-tools at the release ns3.yml names
-git clone --branch "$(sed -n 's#.*routing-bench=swarm-routing/ns3-tools@\(v[^:]*\):.*#\1#p' HOPNET/.github/workflows/ns3.yml | head -1)" \
-    https://github.com/swarm-routing/ns3-tools.git
+# only for the comparison harness ("Run"): sim-tools at the release ns3.yml names
+git clone --branch "$(sed -n 's#.*routing-bench=swarm-routing/sim-tools@\(v[^:]*\):.*#\1#p' HOPNET/.github/workflows/ns3.yml | head -1)" \
+    https://github.com/swarm-routing/sim-tools.git
 cd HOPNET
 ```
 
 All three checkouts sit side by side; the commands below mount them as
-`../swarm-adapter-ns3` and `../ns3-tools`. There are no submodules.
+`../swarm-adapter-ns3` and `../sim-tools`. There are no submodules.
 
 ## Dependencies
 
@@ -61,7 +61,7 @@ All three checkouts sit side by side; the commands below mount them as
   check fails when a newer release is out, and the org bot opens the bump PR.
 - **ns-3**: from the `ns3-dev` image. The ns-3 module also needs the
   swarm-core ns-3 module (the checkout above) and, for the harness arm,
-  ns3-tools' `routing-bench`; CI fetches both at release tags
+  sim-tools' `routing-bench`; CI fetches both at release tags
   (`dependencies:` in `.github/workflows/ns3.yml`).
 - The convention is CONTRIBUTING "Dependencies" (vcpkg mode).
 
@@ -91,15 +91,17 @@ docker run --rm -v "$PWD:/src/hopnet:ro" -v "$PWD/../swarm-adapter-ns3:/src/swar
 | What | Command | CI |
 | --- | --- | --- |
 | `core/` unit tests | `make core-test VCPKG_ROOT=/path/to/vcpkg` | `core-test` / `core-format` (core.yml) |
-| `core/` under ASan + UBSan | `cmake -S core -B build/sanitized -DCMAKE_BUILD_TYPE=Debug -DHOPNET_CORE_SANITIZE=ON -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" && cmake --build build/sanitized -j && ctest --test-dir build/sanitized --output-on-failure` | `core-test` / `core-format` |
+| `core/` under ASan + UBSan | `cmake -S core -B build/sanitized -DCMAKE_BUILD_TYPE=Debug -DHOPNET_CORE_SANITIZE=ON -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" && cmake --build build/sanitized -j && ctest --test-dir build/sanitized --output-on-failure --no-tests=error` | `core-test` / `core-format` |
 | `core/` tests, then the ns-3 suites (`test.py -s hopnet` and swarm-core's), strict warnings as errors | `make test` | `ci / ns-latest debug` |
 | the same on the sanitized image | `make test NS3_IMAGE=ghcr.io/swarm-routing/ns3-dev:latest-sanitized` | `ci / ns-latest sanitized` |
 
-A passing suite prints `1 of 1 tests passed` for each module. CI also runs,
+`make test` and `make check` run `make core-test` too, so they need `VCPKG_ROOT`
+as well (exported, or on the command line). A passing suite prints `1 of 1 tests
+passed` for each module. CI also runs,
 on the image only: the delivery smoke (`routing-compare ... --protocols=hopnet`,
 see "Run"), the determinism gate (`hopnet-example --seed=N` twice, byte-identical), coverage for Codecov (report-only), and,
 weekly and on `main`, a canary leg that builds on swarm-core's and
-ns3-tools' `main` instead of their releases (it never fails the run).
+sim-tools' `main` instead of their releases (it never fails the run).
 
 ## Run
 
@@ -112,20 +114,20 @@ docker run --rm -v "$PWD:/src/hopnet:ro" -v "$PWD/../swarm-adapter-ns3:/src/swar
     ns3-build-contrib --run "hopnet-example --seed=1" swarm-core=/src/swarm-adapter-ns3 hopnet=/src/hopnet/ns3
 ```
 
-The harness arm: `routing-compare`, from swarm-routing/ns3-tools, runs `hopnet`
+The harness arm: `routing-compare`, from swarm-routing/sim-tools, runs `hopnet`
 on a scenario and prints the `##RUN##` line (delivery ratio, delay,
-overhead) CI's smoke reads. With ns3-tools cloned next to this repository:
+overhead) CI's smoke reads. With sim-tools cloned next to this repository:
 
 ```bash
 docker run --rm -v "$PWD:/src/hopnet:ro" -v "$PWD/../swarm-adapter-ns3:/src/swarm-adapter-ns3:ro" \
-    -v "$PWD/../ns3-tools:/src/ns3-tools:ro" ghcr.io/swarm-routing/ns3-dev:latest-debug \
+    -v "$PWD/../sim-tools:/src/sim-tools:ro" ghcr.io/swarm-routing/ns3-dev:latest-debug \
     ns3-build-contrib --run "routing-compare --scenario=paper --nNodes=20 --time=30 --runs=1 --protocols=hopnet" \
-    swarm-core=/src/swarm-adapter-ns3 routing-bench=/src/ns3-tools/ns3/routing-bench hopnet=/src/hopnet/ns3
+    swarm-core=/src/swarm-adapter-ns3 routing-bench=/src/sim-tools/ns3/routing-bench hopnet=/src/hopnet/ns3
 ```
 
 Paired comparisons over many seeds (a change test, the anchor against the
 paper's trend) run on GitHub Actions, one cell per job, through
-`.github/workflows/benchmark-cell.yml` and ns3-tools' `ns3-campaign`; the
+`.github/workflows/benchmark-cell.yml` and sim-tools' `ns3-campaign`; the
 plans are in `tools/bench/campaigns/` and the procedure is AGENTS.md "Build &
 verify". Dispatching cells needs write access to this repository.
 
@@ -136,8 +138,23 @@ this checkout at `/src`; ns-3 is at `/opt/ns-3`, and `ns3-build-contrib
 --help` lists the build options. Set `NS3_IMAGE` for another profile
 (`ghcr.io/swarm-routing/ns3-dev:latest-sanitized`, or a pinned ns-3 release
 such as `3.48-debug`); the images are described in
-swarm-routing/sim-containers ("Which image"). There is no `.devcontainer/`
-yet.
+swarm-routing/sim-containers ("Which image").
+
+**Dev container** ([`.devcontainer/`](../.devcontainer/)): open the repository
+in GitHub Codespaces or in VS Code ("Dev Containers: Reopen in Container"), or
+run `devcontainer up --workspace-folder .`. It starts from
+`ghcr.io/swarm-routing/ns3-dev:latest-debug`, pinned by digest (how to bump it
+is beside the pin in `devcontainer.json`). `post-create.sh` clones the
+`dependencies:` of `.github/workflows/ns3.yml` (swarm-adapter-ns3 and
+sim-tools) beside this checkout at their tags, builds `hopnet` with them on the
+image's ns-3 tree, and runs its suite, `core/`'s tests included. A checkout of
+theirs already there is built as it is, and the script says at the end when it
+is not at the tag CI uses. Building runs that checkout's code with write access
+to your workspace, so keep only checkouts you trust there. The tree links to
+your checkout, so after an edit `./ns3 build && ./test.py -n -s hopnet` in
+`/opt/ns-3` compiles only what changed, and `./ns3 run "hopnet-example --seed=1"`
+runs the example. `clang-format` and Docker are not in the image: run
+`make lint` and `make headers` on the host.
 
 ## Lint and format
 
@@ -160,13 +177,14 @@ make check            # lint, both test levels, headers and org-sync together
 
 | Workflow | Job (check name) | What it checks | Required |
 | --- | --- | --- | --- |
-| `core.yml` | `core-test` | `core/` alone: debug with strict warnings, ASan + UBSan, the `hopnet-core` CMake package | yes |
+| `core.yml` | `core-test` | `core/` alone: debug and release with strict warnings, clang-tidy, ASan + UBSan, the `hopnet-core` CMake package | yes |
 | `core.yml` | `core-format` | clang-format-18 on `core/` | yes |
-| `ns3.yml` | `ci / ns-latest debug`, `ci / ns-latest sanitized` | the module builds with strict warnings on the swarm-core and ns3-tools releases, the test suites pass, the delivery smoke, determinism | yes |
+| `ns3.yml` | `ci / ns-latest debug`, `ci / ns-latest sanitized` | the module builds with strict warnings on the swarm-core and sim-tools releases, the test suites pass, the delivery smoke, determinism | yes |
 | `ns3.yml` | `ci / format` | clang-format-18 on every `.h`/`.cc` | yes |
 | `licence.yml` | `headers / licence` | licence headers; `core/` includes nothing outside the standard library and swarm-core's `core/` at the pinned commit | yes |
 | `swarm-core-pin.yml` | `swarm-core / pin` | `swarm-core.lock` matches its release, `vcpkg.json`'s override and the registry baseline name the same version, and no newer release is out | yes |
 | `ns3.yml` | `codecov`, the canary leg | coverage upload; the build on the dependencies' `main` | no |
+| `ns3-image-pin.yml` | `ns3-image / pin` | the campaign plans and `benchmark-cell.yml` name the org's shared ns-3 image and harness | yes |
 | `benchmark-cell.yml` | | one benchmark cell, dispatched by `ns3-campaign` | no (manual) |
 | `org-sync.yml` | `check / org-sync` | the org-managed files match the templates | yes |
 | `pr-title.yml` | `title / title` | the PR title is a lowercase Conventional Commit | yes |
@@ -208,5 +226,10 @@ What each release must show is [roadmap.md](roadmap.md).
   PR passes again.
 - **Docker on Apple silicon is slow or fails with an exec format error.** The
   `ns3-dev` images are `linux/amd64` only; `make shell PLATFORM=linux/amd64`.
+- **The dev container fails on an arm64 host with "no matching manifest for
+  linux/arm64".** The container runs as `linux/amd64`, but the dev container
+  tool pulls the image for the host's platform. Pull it once by hand, then
+  open the container; it runs emulated, so slowly:
+  `docker pull --platform linux/amd64 "$(grep -o 'ghcr.io/[^"]*@sha256:[0-9a-f]*' .devcontainer/devcontainer.json)"`.
 - **The determinism gate fails.** Something reaching the output depends on
   wall-clock time, libc `rand()` or unordered-container order (golden rule 5).

@@ -16,9 +16,9 @@ namespace hopnet {
 
 namespace {
 
-/// The longest ant and data header there are: a Path or route at the cap the
-/// readers are given, core::Config{}'s. Both formats go through buffers of
-/// these sizes on the stack (#86).
+/// The longest ant and data header at the default cap, core::Config{}'s, which
+/// the module uses. Up to these sizes both formats go through buffers on the
+/// stack (#86); a reader given a larger cap takes a vector (WithBytes).
 constexpr std::size_t kPathCap = core::Config{}.maxPathLength;
 constexpr std::size_t kMaxAntSize =
     core::kAntFixedSize + kPathCap * core::VisitedPath::kHopWireSize;
@@ -82,9 +82,8 @@ uint32_t DataHeader::Deserialize(Buffer::Iterator start) {
         bytes = buf.first(n + kept);
         n += more;
     }
-    const auto h = core::decodeData(bytes, kPathCap);
-    m_valid = h.has_value();
-    m_header = h.value_or(core::DataHeader{});
+    m_valid = core::decodeData(bytes, kPathCap, m_header);
+    if (!m_valid) m_header = {};
     m_size = n;
     return n;
 }
@@ -111,13 +110,21 @@ Ptr<Packet> MakeAntPacket(const core::Ant& ant) {
 }
 
 std::optional<core::Ant> DecodeAntPacket(Ptr<const Packet> p, std::size_t maxPathLength) {
+    // Here too: a VisitedPath's capacity is one at least, the cap may be 0.
+    if (p && p->GetSize() > core::kAntFixedSize + maxPathLength * core::VisitedPath::kHopWireSize)
+        return std::nullopt;
+    std::optional<core::Ant> ant(core::Ant{.path = core::VisitedPath(maxPathLength)});
+    if (!DecodeAntPacket(p, *ant)) ant.reset();
+    return ant;
+}
+
+bool DecodeAntPacket(Ptr<const Packet> p, core::Ant& out) {
     // Longer than the longest ant allowed: no ant, and nothing is copied.
     if (!p || p->GetSize() == 0 ||
-        p->GetSize() > core::kAntFixedSize + maxPathLength * core::VisitedPath::kHopWireSize)
-        return std::nullopt;
-    return WithBytes<kMaxAntSize>(p, p->GetSize(), [maxPathLength](std::span<const uint8_t> b) {
-        return core::decode(b, maxPathLength);
-    });
+        p->GetSize() > core::kAntFixedSize + out.path.capacity() * core::VisitedPath::kHopWireSize)
+        return false;
+    return WithBytes<kMaxAntSize>(
+        p, p->GetSize(), [&out](std::span<const uint8_t> b) { return core::decode(b, out); });
 }
 
 namespace {
@@ -136,27 +143,48 @@ Ptr<Packet> AtDataHeader(Ptr<const Packet> p, uint8_t protocol) {
     return q;
 }
 
-std::optional<LeadingData> ReadLeading(Ptr<const Packet> p, std::size_t maxRouteLength) {
-    if (!p || p->GetSize() < DataHeader::kFixedSize) return std::nullopt;
+bool ReadLeading(Ptr<const Packet> p, std::size_t maxRouteLength, LeadingData& out) {
+    if (!p || p->GetSize() < DataHeader::kFixedSize) return false;
     std::array<uint8_t, DataHeader::kFixedSize> fixed;
     p->CopyData(fixed.data(), DataHeader::kFixedSize);
     const uint32_t count = RouteCount(fixed);
-    if (count > maxRouteLength) return std::nullopt;
-    const uint32_t size = DataHeader::kFixedSize + 4 * count;
-    if (p->GetSize() < size) return std::nullopt;
-    const auto h = WithBytes<kMaxDataSize>(p, size, [maxRouteLength](std::span<const uint8_t> b) {
-        return core::decodeData(b, maxRouteLength);
+    if (count > maxRouteLength) return false;
+    out.size = DataHeader::kFixedSize + 4 * count;
+    if (p->GetSize() < out.size) return false;
+    return WithBytes<kMaxDataSize>(p, out.size, [&](std::span<const uint8_t> b) {
+        return core::decodeData(b, maxRouteLength, out.header);
     });
-    if (!h) return std::nullopt;
-    return LeadingData{*h, size};
 }
+
+/// The DataHeader of `h`, to write only: `h` is read where it is, so its route
+/// is not copied into an ns3::Header first.
+class DataHeaderOf : public DataHeader {
+public:
+    explicit DataHeaderOf(const core::DataHeader& h) : m_of(h) {}
+    uint32_t GetSerializedSize() const override {
+        return static_cast<uint32_t>(core::wireSize(m_of));
+    }
+    void Serialize(Buffer::Iterator start) const override {
+        BufferWireWriter w(start);
+        core::encode(m_of, w);
+    }
+
+private:
+    const core::DataHeader& m_of;
+};
 
 }  // namespace
 
 std::optional<LeadingData> ReadDataHeader(Ptr<const Packet> p, uint8_t protocol,
                                           std::size_t maxRouteLength) {
-    if (!p) return std::nullopt;
-    return ReadLeading(AtDataHeader(p, protocol), maxRouteLength);
+    std::optional<LeadingData> lead(std::in_place);
+    if (!ReadDataHeader(p, protocol, maxRouteLength, *lead)) lead.reset();
+    return lead;
+}
+
+bool ReadDataHeader(Ptr<const Packet> p, uint8_t protocol, std::size_t maxRouteLength,
+                    LeadingData& out) {
+    return p && ReadLeading(AtDataHeader(p, protocol), maxRouteLength, out);
 }
 
 Ptr<Packet> AddDataHeader(Ptr<const Packet> payload, uint8_t protocol, const core::DataHeader& h) {
@@ -164,7 +192,7 @@ Ptr<Packet> AddDataHeader(Ptr<const Packet> payload, uint8_t protocol, const cor
     UdpHeader udp;
     const bool udpFirst = protocol == kUdp && q->GetSize() >= udp.GetSerializedSize();
     if (udpFirst) q->RemoveHeader(udp);
-    q->AddHeader(DataHeader(h));
+    q->AddHeader(DataHeaderOf(h));
     if (udpFirst) q->AddHeader(udp);
     return q;
 }

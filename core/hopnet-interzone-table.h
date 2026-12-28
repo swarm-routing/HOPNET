@@ -86,9 +86,10 @@ public:
     }
 
 private:
-    /// A record leaves routes_: its Path nodes go from bytes(), and the
-    /// observer hears the removal.
-    void forget(NodeAddress dest, const InterRoute& route);
+    /// Removes the records `gone` picks, their Path nodes from bytes() too, and
+    /// then reports each, ascending: an observer that calls the core again
+    /// meets a whole table (#406). Returns how many.
+    template <class Gone> std::size_t removeIf(Gone gone);
 
     std::size_t capacity_;
     Time lifetime_;

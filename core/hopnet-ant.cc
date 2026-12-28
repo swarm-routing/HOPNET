@@ -27,9 +27,14 @@ void encode(const Ant& ant, std::vector<std::uint8_t>& out) {
 }
 
 std::optional<Ant> decode(std::span<const std::uint8_t> bytes, std::size_t maxPathLength) {
+    std::optional<Ant> ant(Ant{.path = VisitedPath(maxPathLength)});
+    if (!decode(bytes, *ant)) ant.reset();
+    return ant;
+}
+
+bool decode(std::span<const std::uint8_t> bytes, Ant& ant) {
     WireReader r(bytes);
     r.expectVersion(kWireVersion);
-    Ant ant{.path = VisitedPath(maxPathLength)};
     const std::uint8_t type = r.u8();
     if (type > static_cast<std::uint8_t>(AntType::Error)) r.fail();
     ant.type = static_cast<AntType>(type);
@@ -41,8 +46,7 @@ std::optional<Ant> decode(std::span<const std::uint8_t> bytes, std::size_t maxPa
     ant.target = r.i32();
     ant.travelled = r.u16();
     VisitedPath::read(r, ant.path);
-    if (!r.atEnd()) return std::nullopt;
-    return ant;
+    return r.atEnd();
 }
 
 }  // namespace hopnet::core

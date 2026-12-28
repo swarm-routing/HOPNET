@@ -762,6 +762,23 @@ void TestTravelledBound(Checker& c) {
     h.travelled = 5;
     c.check(z.routeData(h, S).decisions[0].action == RouteAction::Unicast && h.travelled == 6,
             "below the bound it goes on");
+    {
+        // The wire counts hops in a u16: a cap above it acts as 65535, or the
+        // count would wrap and the packet would never stop (#394).
+        Config wide;
+        wide.maxPathLength = 65536;
+        IntraZone wideIntra(wide, C, clock, link, rng);
+        InterZone w(wide, wideIntra, clock);
+        neighbours(wideIntra, {S, D});
+        h.travelled = 65534;
+        c.check(w.routeData(h, S).decisions[0].action == RouteAction::Unicast &&
+                    h.travelled == 65535,
+                "a cap above the wire's u16: the last hop it can count");
+        c.check(w.routeData(h, S).decisions[0].action == RouteAction::Drop && h.travelled == 65535,
+                "and the packet stops there");
+        ant.travelled = 65535;
+        c.check(w.onReceive(ant, S).decisions[0].action == RouteAction::Drop, "so does an ant");
+    }
 }
 
 void TestInterZoneMalformed(Checker& c) {
@@ -842,6 +859,18 @@ void TestDataWire(Checker& c) {
     bad.push_back(0);
     c.check(!decodeData(bad, 100), "trailing bytes fail");
     c.check(!decodeData(bytes, 3) && decodeData(bytes, 4), "the route cap");
+
+    // #86: into a header used before, nothing left over and no new storage.
+    DataHeader out;
+    const DataHeader zone{.source = 1, .destination = 2, .target = 2};
+    std::vector<std::uint8_t> zoneBytes;
+    encode(zone, zoneBytes);
+    c.check(decodeData(bytes, 100, out) && out == h, "into an empty header");
+    const NodeAddress* storage = out.route.data();
+    c.check(decodeData(zoneBytes, 100, out) && out == zone, "an empty route after a longer one");
+    c.check(!decodeData(bytes, 3, out), "the route cap");
+    c.check(decodeData(bytes, 100, out) && out == h && out.route.data() == storage,
+            "in the same storage");
 
     SeededRng rng(5);
     int decoded = 0;

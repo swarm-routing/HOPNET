@@ -56,6 +56,11 @@ bool SubnetBroadcast(Ptr<Ipv4> ipv4, Ipv4Address dst) {
 
 }  // namespace
 
+struct RoutingProtocol::Received {
+    core::Ant ant;
+    LeadingData data;
+};
+
 TypeId RoutingProtocol::GetTypeId() {
     static TypeId tid =
         TypeId("ns3::hopnet::RoutingProtocol")
@@ -198,7 +203,9 @@ TypeId RoutingProtocol::GetTypeId() {
                           BooleanValue(kDefaults.skipRedundantBackward),
                           MakeBooleanAccessor(&RoutingProtocol::m_skipRedundantBackward),
                           MakeBooleanChecker())
-            .AddTraceSource("AntTx", "An ant this node sent (core::AntType byte, broadcast).",
+            .AddTraceSource("AntTx",
+                            "An ant this node sends (core::AntType byte, broadcast), fired just "
+                            "before the send: a sink that takes the node down here stops it.",
                             MakeTraceSourceAccessor(&RoutingProtocol::m_antTx),
                             "ns3::hopnet::RoutingProtocol::AntTxCallback")
             .AddTraceSource("AntOverheard",
@@ -232,7 +239,9 @@ RoutingProtocol::RoutingProtocol()
       m_noPheromoneIsLinkFailure(kDefaults.noPheromoneIsLinkFailure),
       m_resumeOnZoneRoute(kDefaults.resumeOnZoneRoute),
       m_purgeHeldOnExpiry(kDefaults.purgeHeldOnExpiry), m_floodJitter(kDefaults.floodJitter),
-      m_skipRedundantBackward(kDefaults.skipRedundantBackward) {}
+      m_skipRedundantBackward(kDefaults.skipRedundantBackward) {
+    m_received = std::make_unique<Received>();
+}
 
 core::Config RoutingProtocol::CoreConfig() const {
     // The checkers hold the inclusive bounds; what a checker cannot say (a
@@ -332,7 +341,27 @@ void RoutingProtocol::ClearState() {
     held.swap(m_waiting);
     for (const Held& h : held)
         DropData(h.data);
-    if (m_inter) m_inter->reset();
+    ++m_resets;
+    if (m_coreCalls == 0) ResetCore();  // else InCore does, once the call is over
+}
+
+void RoutingProtocol::ResetCore() {
+    // Resetting reports each route it removes, inside a core call as any other:
+    // a sink that takes the node down there makes one more reset due.
+    // Each counts as pending until it is over.
+    for (; m_resets > 0; --m_resets) {
+        if (!m_inter) continue;
+        ++m_coreCalls;
+        m_inter->reset();
+        --m_coreCalls;
+    }
+}
+
+template <class Call> auto RoutingProtocol::InCore(Call call) {
+    ++m_coreCalls;
+    auto result = call();
+    if (--m_coreCalls == 0) ResetCore();
+    return result;
 }
 
 void RoutingProtocol::ScheduleFirstInternalAnt() {
@@ -364,7 +393,7 @@ void RoutingProtocol::InternalAntTick() {
     // error callback): one that takes the node down ends this chain, and
     // DoNodeStart begins the next one.
     const uint32_t life = m_life;
-    const auto ant = m_intra->onInternalAntTimer();
+    const auto ant = InCore([&] { return m_intra->onInternalAntTimer(); });
     if (life != m_life) return;
     SendAnt(ant);
     PurgeWaiting();
@@ -383,8 +412,14 @@ void RoutingProtocol::SendAnt(const swarm::core::RouteDecision<core::Ant>& d) {
 
 template <class Call>
 void RoutingProtocol::Handle(Call call, Data* data, core::DataHeader* header) {
+    if (m_resets > 0) {
+        // A trace restarted the node inside a core call, and its tables are
+        // still those from before: it takes nothing in until they are reset.
+        if (data) DropData(*data);
+        return;
+    }
     const uint32_t life = m_life;
-    const core::Outcome o = call();
+    const core::Outcome o = InCore(call);
     Process(o, life, data, header);
 }
 
@@ -645,8 +680,9 @@ bool RoutingProtocol::RouteInput(Ptr<const Packet> p, const Ipv4Header& header,
         return true;
     }
     // From a neighbour: the payload carries the DataHeader.
-    const auto lead = ReadDataHeader(p, header.GetProtocol(), kDefaults.maxPathLength);
-    if (!lead || lead->header.destination != ToNodeAddress(dst)) {
+    LeadingData lead = std::move(m_received->data);
+    if (!ReadDataHeader(p, header.GetProtocol(), kDefaults.maxPathLength, lead) ||
+        lead.header.destination != ToNodeAddress(dst)) {
         NS_LOG_DEBUG("no valid HOPNET data header on a data packet for " << dst);
         return false;
     }
@@ -658,25 +694,27 @@ bool RoutingProtocol::RouteInput(Ptr<const Packet> p, const Ipv4Header& header,
         return false;
     }
     const Ipv4Address prev = tag.Get();
-    core::DataHeader h = lead->header;
-    Data d{StripDataHeader(p, header.GetProtocol(), lead->size),
+    core::DataHeader& h = lead.header;
+    Data d{StripDataHeader(p, header.GetProtocol(), lead.size),
            header,
            ucb,
            lcb,
            ecb,
            static_cast<uint32_t>(iif)};
     Handle([&] { return m_inter->routeData(h, ToNodeAddress(prev)); }, &d, &h);
+    m_received->data = std::move(lead);
     return true;
 }
 
 void RoutingProtocol::RecvControl(Ptr<Packet> p, Ipv4Address from, Ipv4Address /*receiver*/) {
     if (!m_inter) return;
-    const auto ant = DecodeAntPacket(p, kDefaults.maxPathLength);
-    if (!ant) {
+    core::Ant ant = std::move(m_received->ant);
+    if (!DecodeAntPacket(p, ant)) {
         NS_LOG_DEBUG("dropped a malformed ant from " << from);
         return;
     }
-    Handle([&] { return m_inter->onReceive(*ant, ToNodeAddress(from)); });
+    Handle([&] { return m_inter->onReceive(ant, ToNodeAddress(from)); });
+    m_received->ant = std::move(ant);
 }
 
 void RoutingProtocol::Overhear(Ptr<NetDevice> /*device*/, Ptr<const Packet> frame,
@@ -685,7 +723,7 @@ void RoutingProtocol::Overhear(Ptr<NetDevice> /*device*/, Ptr<const Packet> fram
     // Only frames addressed to another node: the rest arrive through the
     // control socket. Only HOPNET's ants (UDP kHopnetPort both ways); the core
     // decides what an overheard ant means.
-    if (type != NetDevice::PACKET_OTHERHOST || !m_inter || IsDown()) return;
+    if (type != NetDevice::PACKET_OTHERHOST || !m_inter || IsDown() || m_resets > 0) return;
     Ptr<Packet> q = frame->Copy();
     Ipv4Header ip;
     if (q->GetSize() < ip.GetSerializedSize()) return;
@@ -695,16 +733,21 @@ void RoutingProtocol::Overhear(Ptr<NetDevice> /*device*/, Ptr<const Packet> fram
     if (q->GetSize() < udp.GetSerializedSize()) return;
     q->RemoveHeader(udp);
     if (udp.GetSourcePort() != kHopnetPort || udp.GetDestinationPort() != kHopnetPort) return;
-    const auto ant = DecodeAntPacket(q, kDefaults.maxPathLength);
-    if (!ant) return;
+    core::Ant ant = std::move(m_received->ant);
+    if (!DecodeAntPacket(q, ant)) return;
     const uint32_t life = m_life;
-    m_antOverheard(static_cast<uint8_t>(ant->type));
+    m_antOverheard(static_cast<uint8_t>(ant.type));
     if (life != m_life) return;  // the callback took the node down
-    m_inter->overhear(*ant);
+    m_inter->overhear(ant);
+    m_received->ant = std::move(ant);
 }
 
 void RoutingProtocol::OnLinkFailure(Ipv4Address neighbor) {
-    if (m_intra) m_intra->onLinkFailure(ToNodeAddress(neighbor));
+    if (!m_intra || m_resets > 0) return;
+    InCore([&] {
+        m_intra->onLinkFailure(ToNodeAddress(neighbor));
+        return true;
+    });
 }
 
 void RoutingProtocol::OnDataUndelivered(Ptr<const Packet> p, const Ipv4Header& header,
@@ -713,11 +756,12 @@ void RoutingProtocol::OnDataUndelivered(Ptr<const Packet> p, const Ipv4Header& h
     // "How a broken link is detected"): the core re-routes it or starts a
     // local repair; a resend goes through ResendData (no stack callbacks here).
     if (!m_inter) return;
-    const auto lead = ReadDataHeader(p, header.GetProtocol(), kDefaults.maxPathLength);
-    if (!lead) return;
-    core::DataHeader h = lead->header;
-    Data d{StripDataHeader(p, header.GetProtocol(), lead->size), header, {}, {}, {}, 0};
+    LeadingData lead = std::move(m_received->data);
+    if (!ReadDataHeader(p, header.GetProtocol(), kDefaults.maxPathLength, lead)) return;
+    core::DataHeader& h = lead.header;
+    Data d{StripDataHeader(p, header.GetProtocol(), lead.size), header, {}, {}, {}, 0};
     Handle([&] { return m_inter->onDataSendFailure(h, ToNodeAddress(failedNext)); }, &d, &h);
+    m_received->data = std::move(lead);
 }
 
 }  // namespace hopnet

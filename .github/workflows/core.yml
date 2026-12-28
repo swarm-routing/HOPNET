@@ -36,7 +36,7 @@ jobs:
         with:
           egress-policy: audit
       # a docs-only change skips the steps below; the check still reports (swarm-routing/.github#581)
-      - uses: swarm-routing/.github/.github/actions/changes@6ead4c7a39488783dcc51a08af1066ac118bf8e9 # main@2026-12-27
+      - uses: swarm-routing/.github/.github/actions/changes@f7a52b1f7cbb7b364eef1cbd8ec7c1cb40c5b33a # main@2026-12-28
         id: changes
         timeout-minutes: 2
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -54,7 +54,7 @@ jobs:
       - name: vcpkg (swarm-routing/.github#489)
         if: steps.changes.outputs.docs-only != 'true'
         id: vcpkg
-        uses: swarm-routing/.github/.github/actions/setup-vcpkg@6ead4c7a39488783dcc51a08af1066ac118bf8e9 # main@2026-12-27
+        uses: swarm-routing/.github/.github/actions/setup-vcpkg@f7a52b1f7cbb7b364eef1cbd8ec7c1cb40c5b33a # main@2026-12-28
         timeout-minutes: 8
         with:
           # The NuGet cache needs mono on the runner (28-50 s to install); the
@@ -71,7 +71,7 @@ jobs:
           cmake -S core -B build/core -DCMAKE_BUILD_TYPE=Debug -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
             -DCMAKE_TOOLCHAIN_FILE="$TOOLCHAIN" -DVCPKG_INSTALLED_DIR="$PWD/build/vcpkg_installed"
           cmake --build build/core -j
-          ctest --test-dir build/core --output-on-failure
+          ctest --test-dir build/core --output-on-failure --no-tests=error
       # The vcpkg port builds Release with -fPIC (-O3): GCC's optimiser warns
       # there where the Debug build cannot (HOP-001, swarm-routing/vcpkg-registry#80)
       - name: Build (strict warnings as errors) and test in Release with -fPIC, as the vcpkg port builds
@@ -82,7 +82,7 @@ jobs:
           cmake -S core -B build/release -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS=-fPIC \
             -DCMAKE_TOOLCHAIN_FILE="$TOOLCHAIN" -DVCPKG_INSTALLED_DIR="$PWD/build/vcpkg_installed"
           cmake --build build/release -j
-          ctest --test-dir build/release --output-on-failure
+          ctest --test-dir build/release --output-on-failure --no-tests=error
       - name: clang-tidy (org .clang-tidy, findings are errors; core/ sources, tests excluded; swarm-routing/.github#635)
         if: steps.changes.outputs.docs-only != 'true'
         timeout-minutes: 5
@@ -96,7 +96,7 @@ jobs:
           cmake -S core -B build/sanitized -DCMAKE_BUILD_TYPE=Debug -DHOPNET_CORE_SANITIZE=ON \
             -DCMAKE_TOOLCHAIN_FILE="$TOOLCHAIN" -DVCPKG_INSTALLED_DIR="$PWD/build/vcpkg_installed"
           cmake --build build/sanitized -j
-          ctest --test-dir build/sanitized --output-on-failure
+          ctest --test-dir build/sanitized --output-on-failure --no-tests=error
       - name: The CMake package hopnet-core (find_package, on the swarm-core port; swarm-routing/.github#436)
         if: steps.changes.outputs.docs-only != 'true'
         env:
@@ -123,7 +123,7 @@ jobs:
         with:
           egress-policy: audit
       # a docs-only change skips the steps below; the check still reports (swarm-routing/.github#581)
-      - uses: swarm-routing/.github/.github/actions/changes@6ead4c7a39488783dcc51a08af1066ac118bf8e9 # main@2026-12-27
+      - uses: swarm-routing/.github/.github/actions/changes@f7a52b1f7cbb7b364eef1cbd8ec7c1cb40c5b33a # main@2026-12-28
         id: changes
         timeout-minutes: 2
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

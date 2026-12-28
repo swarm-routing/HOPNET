@@ -18,10 +18,10 @@
 # measured on.
 #
 # For a PR: copy this plan, set `generation` to a new id and `pins` to the
-# PR's base and head commits, then (ns3-tools checked out next to this repo):
+# PR's base and head commits, then (sim-tools checked out next to this repo):
 #
 #   P=tools/bench/campaigns/smoke.yaml
-#   C="python3 ../ns3-tools/python/ns3_tool/campaign.py"   # or `ns3-campaign`
+#   C="python3 ../sim-tools/python/ns3_tool/campaign.py"   # or `ns3-campaign`
 #   $C plan $P                                      # 8 jobs; dispatches nothing
 #   $C dispatch $P --cap 4                          # re-run until all are dispatched
 #   $C status $P                                    # every 15 min or so

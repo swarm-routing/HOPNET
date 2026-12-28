@@ -50,6 +50,9 @@ InterZone::InterZone(const Config& config, IntraZone& intra, const IClock& clock
     : config_(config), intra_(intra), clock_(clock), observer_(observer),
       table_(config.interRtCapacity, config.routeLifetime, observer),
       bordercast_(config.historyCapacity) {
+    // The wire counts route nodes and hops in a u16; an ant's Path (VisitedPath)
+    // bounds itself.
+    config_.maxPathLength = std::min(config_.maxPathLength, VisitedPath::kMaxCapacity);
     intra_.trackInterRt(&table_);
 }
 
@@ -452,15 +455,19 @@ Outcome InterZone::onExternalBackward(const Ant& ant, NodeAddress from) {
         std::vector<NodeAddress> path;
         for (const auto& h : hops)
             path.push_back(h.node);
-        const auto rep = repairs_.find(ant.source);
+        auto rep = repairs_.find(ant.source);
         const NodeAddress replaces = rep != repairs_.end() ? rep->second.lost : kInvalidAddress;
+        const std::uint64_t repairId = rep != repairs_.end() ? rep->second.id : 0;  // 0: none
         Outcome out = one(Decision::none());
         const Time now = clock_.now();
         if (table_.insert(ant.seq, std::move(path), ant.time, now, replaces)) {
             out.routeReady = ant.source;
-            if (rep != repairs_.end()) {
-                std::vector<Decision> ants =
-                    repairSucceeded(rep->second, *table_.find(ant.source, now), ant);
+            // Looked up again: insert() reports, and an observer may have
+            // ended the repair, started another or lost the record there (#406).
+            rep = repairs_.find(ant.source);
+            const InterRoute* record = table_.find(ant.source, now);
+            if (rep != repairs_.end() && rep->second.id == repairId && record) {
+                std::vector<Decision> ants = repairSucceeded(rep->second, *record, ant);
                 out.repairEnded = rep->second.id;
                 repairs_.erase(rep);
                 if (!ants.empty()) out.decisions = std::move(ants);

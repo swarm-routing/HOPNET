@@ -4,7 +4,7 @@
 | Group | Badges |
 | --- | --- |
 | Build | [![CI](https://github.com/swarm-routing/HOPNET/actions/workflows/ns3.yml/badge.svg)](https://github.com/swarm-routing/HOPNET/actions/workflows/ns3.yml) [![Built on: ns3-dev](https://img.shields.io/badge/built%20on-ns3--dev%20image-blue?logo=docker)](https://github.com/orgs/swarm-routing/packages/container/package/ns3-dev) |
-| Quality | [![codecov](https://codecov.io/gh/swarm-routing/HOPNET/branch/main/graph/badge.svg)](https://codecov.io/gh/swarm-routing/HOPNET/tree/main) [![CodeRabbit Pull Request Reviews](https://img.shields.io/coderabbit/prs/github/swarm-routing/HOPNET?utm_source=oss&utm_medium=github&utm_campaign=swarm-routing%2FHOPNET&labelColor=171717&color=FF570A&link=https%3A%2F%2Fcoderabbit.ai&label=CodeRabbit+Reviews)](https://coderabbit.ai) |
+| Quality | [![Quality Gate Status](https://sonarcloud.io/api/project_badges/measure?project=swarm-routing_HOPNET&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=swarm-routing_HOPNET) [![Bugs](https://sonarcloud.io/api/project_badges/measure?project=swarm-routing_HOPNET&metric=bugs)](https://sonarcloud.io/summary/new_code?id=swarm-routing_HOPNET) [![Security Rating](https://sonarcloud.io/api/project_badges/measure?project=swarm-routing_HOPNET&metric=security_rating)](https://sonarcloud.io/summary/new_code?id=swarm-routing_HOPNET) [![Maintainability Rating](https://sonarcloud.io/api/project_badges/measure?project=swarm-routing_HOPNET&metric=sqale_rating)](https://sonarcloud.io/summary/new_code?id=swarm-routing_HOPNET) [![codecov](https://codecov.io/gh/swarm-routing/HOPNET/branch/main/graph/badge.svg)](https://codecov.io/gh/swarm-routing/HOPNET/tree/main) [![CodeRabbit Pull Request Reviews](https://img.shields.io/coderabbit/prs/github/swarm-routing/HOPNET?utm_source=oss&utm_medium=github&utm_campaign=swarm-routing%2FHOPNET&labelColor=171717&color=FF570A&link=https%3A%2F%2Fcoderabbit.ai&label=CodeRabbit+Reviews)](https://coderabbit.ai) |
 | Release | [![Release](https://img.shields.io/github/v/release/swarm-routing/HOPNET?sort=semver&cacheSeconds=1800)](https://github.com/swarm-routing/HOPNET/releases) [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24125265.svg)](https://doi.org/10.5281/zenodo.24125265) [![Cite](https://img.shields.io/badge/cite-CITATION.cff-blue)](CITATION.cff) [![Licence: GPL-2.0-only, core/ MIT OR GPL-2.0-only](https://img.shields.io/badge/licence-GPL--2.0--only%2C%20core%2F%20MIT%20OR%20GPL--2.0--only-blue)](LICENSING.md) |
 | Trust | [![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/swarm-routing/HOPNET/badge)](https://scorecard.dev/viewer/?uri=github.com/swarm-routing/HOPNET) [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/16815/badge)](https://www.bestpractices.dev/projects/16815) |
 | Stack | [![C++23](https://img.shields.io/badge/C%2B%2B-23-blue?logo=cplusplus)](AGENTS.md) [![Runs on ns-3](https://img.shields.io/badge/runs%20on-ns--3-informational)](https://www.nsnam.org) |
@@ -49,6 +49,10 @@ This builds the module and simulates a small mobile network. It ends with one
 `##FLOW##` line per flow (packets sent and received) and a `##TOTAL##` line with the
 delivery ratio and the ants sent. The same seed gives the same output.
 
+To change the code, open the repository as a dev container (GitHub Codespaces,
+VS Code): it builds the module and runs its tests
+([how](docs/development.md#docker-and-dev-containers)).
+
 ## How it works
 
 ```mermaid
@@ -79,11 +83,16 @@ In full: [docs/architecture.md](docs/architecture.md).
 
 ## Configuration
 
-- `ZoneRadius` (default 2 hops): the size of a zone; larger zones find more
-  destinations at once and cost more ants.
-- `InternalAntPeriod` (default 2 s): how often each node refreshes its zone.
-- `Evaporation` (default 0.2): how fast older pheromone fades with each ant.
-- `RouteLifetime` (default 3 s): how long an unused route between zones is kept.
+- `ZoneRadius` (default 2 hops, thesis pp. 36–37): the size of a zone; larger zones
+  find more destinations at once and cost more ants.
+- `InternalAntPeriod` (default 2 s, repo choice): how often each node refreshes its
+  zone.
+- `Evaporation` (default 0.2, repo choice: the low end of the thesis's 20–25 %,
+  p. 33): when an ant adds pheromone for one next hop, the share that the other next
+  hops toward the same node lose (with `SkipRedundantBackward` on, default off, a
+  direct link to that node loses none).
+- `RouteLifetime` (default 3 s, repo choice): how long an unused route between zones
+  is kept.
 
 Each is an ns-3 attribute, set on the command line. The Quick start's run with a
 larger zone:
@@ -157,7 +166,7 @@ What is planned and in progress here: the issues labelled [`epic`](https://githu
 | Epic | Status | Sub-issues closed |
 |------|--------|-------------------|
 | [#3](https://github.com/swarm-routing/HOPNET/issues/3) HOPNET as a standalone hexagonal protocol (scheduled after Termite) | In progress | 2 / 3 |
-| [#149](https://github.com/swarm-routing/HOPNET/issues/149) developer experience: a newcomer can build, test and contribute from the docs alone | In progress | 1 / 2 |
+| [#149](https://github.com/swarm-routing/HOPNET/issues/149) developer experience: a newcomer can build, test and contribute from the docs alone | In progress | 2 / 2 |
 
 <!-- epics:end -->
 
