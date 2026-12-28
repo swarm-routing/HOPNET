@@ -131,6 +131,13 @@ What the readings did, as reported (the `--diag` lines on #5, not decisive):
   `mac` (5.8–7.2 %) drops. At s = 2, `route` drops are still 48–58 % and
   `chan` drops 17–26 %, with 5.1–5.3 M control transmissions per seed and a
   median route setup of 4.9–52 s. Discovery at scale is what fails.
+- *Note, 2026-12-28 ([#399](https://github.com/swarm-routing/HOPNET/issues/399)):*
+  the `mac` shares above are too high, as the harness counted a packet that HOPNET
+  sent again both as a MAC loss and by its final fate. The `pilot-3` cells are not
+  in the repository, so their right value is unknown. In the comparable cell of
+  `anchor-confirm-349b` (s = 1) it is 1.61 % instead of 6.26 %, against 5.64 %
+  `route`: the losses there are mostly `route`. PDR and the verdict do not use the
+  column.
 
 Why each generation is read as it is:
 

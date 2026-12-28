@@ -24,6 +24,12 @@ public:
     // InstallRouting only names the helper; the monitors HopnetHelper::Install
     // would add (a WifiLinkMonitor per Wi-Fi node) are added here instead.
     void AfterStack(bench::RunContext& run) override { SwarmMonitorHelper().Install(run.nodes); }
+    // HOPNET sends a packet again after a MAC failure, so the drop book counts
+    // each packet's last fate, not every loss on its way. UDP only: under TCP
+    // the harness keeps no such book.
+    void ConnectTraces(bench::RunContext& run, bench::Measurement& m) override {
+        if (run.transport == "udp") m.TrackPacketFate();
+    }
 
 private:
     HopnetHelper m_helper;
