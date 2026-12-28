@@ -131,6 +131,7 @@ struct NamedTest {
 
 void TestWireRoundtrip(Checker& c);
 void TestWireFailsClosed(Checker& c);
+void TestWireDecodeReuse(Checker& c);
 void TestWireFuzz(Checker& c);
 void TestWireWriters(Checker& c);
 void TestRepairTimerCancelled(Checker& c);
@@ -194,6 +195,7 @@ inline const std::vector<NamedTest>& AllTests() {
     static const std::vector<NamedTest> tests = {
         {"wire-roundtrip", TestWireRoundtrip},
         {"wire-fails-closed", TestWireFailsClosed},
+        {"wire-decode-reuse", TestWireDecodeReuse},
         {"wire-fuzz", TestWireFuzz},
         {"wire-writers", TestWireWriters},
         {"intrart-update", TestTableUpdate},

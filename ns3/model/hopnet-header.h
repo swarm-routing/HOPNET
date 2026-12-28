@@ -73,6 +73,9 @@ Ptr<Packet> MakeAntPacket(const core::Ant& ant);
 /// and in ReadDataHeader the bytes go through a buffer on the stack, or a
 /// vector when there are more than core::Config{}.maxPathLength nodes.
 std::optional<core::Ant> DecodeAntPacket(Ptr<const Packet> p, std::size_t maxPathLength);
+/// As above, into `out` at its Path's capacity, reusing the Path's storage
+/// (core::decode): false where the other gives nullopt.
+bool DecodeAntPacket(Ptr<const Packet> p, core::Ant& out);
 
 /// The DataHeader of an IPv4 payload of `protocol` (after the UDP header for
 /// UDP, 17; at the front otherwise) and its size in bytes, or nullopt when
@@ -84,6 +87,10 @@ struct LeadingData {
 };
 std::optional<LeadingData> ReadDataHeader(Ptr<const Packet> p, uint8_t protocol,
                                           std::size_t maxRouteLength);
+/// As above, into `out`, reusing its route's storage: false where the other
+/// gives nullopt.
+bool ReadDataHeader(Ptr<const Packet> p, uint8_t protocol, std::size_t maxRouteLength,
+                    LeadingData& out);
 
 /// A copy of `payload` (an IPv4 payload of `protocol`: transport header and
 /// data) carrying `h` where ReadDataHeader looks for it; its tags come along.

@@ -56,6 +56,11 @@ bool SubnetBroadcast(Ptr<Ipv4> ipv4, Ipv4Address dst) {
 
 }  // namespace
 
+struct RoutingProtocol::Received {
+    core::Ant ant;
+    LeadingData data;
+};
+
 TypeId RoutingProtocol::GetTypeId() {
     static TypeId tid =
         TypeId("ns3::hopnet::RoutingProtocol")
@@ -232,7 +237,9 @@ RoutingProtocol::RoutingProtocol()
       m_noPheromoneIsLinkFailure(kDefaults.noPheromoneIsLinkFailure),
       m_resumeOnZoneRoute(kDefaults.resumeOnZoneRoute),
       m_purgeHeldOnExpiry(kDefaults.purgeHeldOnExpiry), m_floodJitter(kDefaults.floodJitter),
-      m_skipRedundantBackward(kDefaults.skipRedundantBackward) {}
+      m_skipRedundantBackward(kDefaults.skipRedundantBackward) {
+    m_received = std::make_unique<Received>();
+}
 
 core::Config RoutingProtocol::CoreConfig() const {
     // The checkers hold the inclusive bounds; what a checker cannot say (a
@@ -645,8 +652,9 @@ bool RoutingProtocol::RouteInput(Ptr<const Packet> p, const Ipv4Header& header,
         return true;
     }
     // From a neighbour: the payload carries the DataHeader.
-    const auto lead = ReadDataHeader(p, header.GetProtocol(), kDefaults.maxPathLength);
-    if (!lead || lead->header.destination != ToNodeAddress(dst)) {
+    LeadingData lead = std::move(m_received->data);
+    if (!ReadDataHeader(p, header.GetProtocol(), kDefaults.maxPathLength, lead) ||
+        lead.header.destination != ToNodeAddress(dst)) {
         NS_LOG_DEBUG("no valid HOPNET data header on a data packet for " << dst);
         return false;
     }
@@ -658,25 +666,27 @@ bool RoutingProtocol::RouteInput(Ptr<const Packet> p, const Ipv4Header& header,
         return false;
     }
     const Ipv4Address prev = tag.Get();
-    core::DataHeader h = lead->header;
-    Data d{StripDataHeader(p, header.GetProtocol(), lead->size),
+    core::DataHeader& h = lead.header;
+    Data d{StripDataHeader(p, header.GetProtocol(), lead.size),
            header,
            ucb,
            lcb,
            ecb,
            static_cast<uint32_t>(iif)};
     Handle([&] { return m_inter->routeData(h, ToNodeAddress(prev)); }, &d, &h);
+    m_received->data = std::move(lead);
     return true;
 }
 
 void RoutingProtocol::RecvControl(Ptr<Packet> p, Ipv4Address from, Ipv4Address /*receiver*/) {
     if (!m_inter) return;
-    const auto ant = DecodeAntPacket(p, kDefaults.maxPathLength);
-    if (!ant) {
+    core::Ant ant = std::move(m_received->ant);
+    if (!DecodeAntPacket(p, ant)) {
         NS_LOG_DEBUG("dropped a malformed ant from " << from);
         return;
     }
-    Handle([&] { return m_inter->onReceive(*ant, ToNodeAddress(from)); });
+    Handle([&] { return m_inter->onReceive(ant, ToNodeAddress(from)); });
+    m_received->ant = std::move(ant);
 }
 
 void RoutingProtocol::Overhear(Ptr<NetDevice> /*device*/, Ptr<const Packet> frame,
@@ -695,12 +705,13 @@ void RoutingProtocol::Overhear(Ptr<NetDevice> /*device*/, Ptr<const Packet> fram
     if (q->GetSize() < udp.GetSerializedSize()) return;
     q->RemoveHeader(udp);
     if (udp.GetSourcePort() != kHopnetPort || udp.GetDestinationPort() != kHopnetPort) return;
-    const auto ant = DecodeAntPacket(q, kDefaults.maxPathLength);
-    if (!ant) return;
+    core::Ant ant = std::move(m_received->ant);
+    if (!DecodeAntPacket(q, ant)) return;
     const uint32_t life = m_life;
-    m_antOverheard(static_cast<uint8_t>(ant->type));
+    m_antOverheard(static_cast<uint8_t>(ant.type));
     if (life != m_life) return;  // the callback took the node down
-    m_inter->overhear(*ant);
+    m_inter->overhear(ant);
+    m_received->ant = std::move(ant);
 }
 
 void RoutingProtocol::OnLinkFailure(Ipv4Address neighbor) {
@@ -713,11 +724,12 @@ void RoutingProtocol::OnDataUndelivered(Ptr<const Packet> p, const Ipv4Header& h
     // "How a broken link is detected"): the core re-routes it or starts a
     // local repair; a resend goes through ResendData (no stack callbacks here).
     if (!m_inter) return;
-    const auto lead = ReadDataHeader(p, header.GetProtocol(), kDefaults.maxPathLength);
-    if (!lead) return;
-    core::DataHeader h = lead->header;
-    Data d{StripDataHeader(p, header.GetProtocol(), lead->size), header, {}, {}, {}, 0};
+    LeadingData lead = std::move(m_received->data);
+    if (!ReadDataHeader(p, header.GetProtocol(), kDefaults.maxPathLength, lead)) return;
+    core::DataHeader& h = lead.header;
+    Data d{StripDataHeader(p, header.GetProtocol(), lead.size), header, {}, {}, {}, 0};
     Handle([&] { return m_inter->onDataSendFailure(h, ToNodeAddress(failedNext)); }, &d, &h);
+    m_received->data = std::move(lead);
 }
 
 }  // namespace hopnet

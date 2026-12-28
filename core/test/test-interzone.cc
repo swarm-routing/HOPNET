@@ -860,6 +860,18 @@ void TestDataWire(Checker& c) {
     c.check(!decodeData(bad, 100), "trailing bytes fail");
     c.check(!decodeData(bytes, 3) && decodeData(bytes, 4), "the route cap");
 
+    // #86: into a header used before, nothing left over and no new storage.
+    DataHeader out;
+    const DataHeader zone{.source = 1, .destination = 2, .target = 2};
+    std::vector<std::uint8_t> zoneBytes;
+    encode(zone, zoneBytes);
+    c.check(decodeData(bytes, 100, out) && out == h, "into an empty header");
+    const NodeAddress* storage = out.route.data();
+    c.check(decodeData(zoneBytes, 100, out) && out == zone, "an empty route after a longer one");
+    c.check(!decodeData(bytes, 3, out), "the route cap");
+    c.check(decodeData(bytes, 100, out) && out == h && out.route.data() == storage,
+            "in the same storage");
+
     SeededRng rng(5);
     int decoded = 0;
     for (int i = 0; i < 4000; ++i) {
