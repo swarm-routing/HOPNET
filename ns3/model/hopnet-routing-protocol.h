@@ -161,6 +161,11 @@ private:
     /// Drops the held packets (through the error callback) and resets the
     /// cores (InterZone::reset); the base cancels the timers.
     void ClearState();
+    void ResetCore();
+    /// Runs `call`, one into the core that may report to a trace, and gives its
+    /// result. A sink that takes the node down inside it leaves the core as it
+    /// is until the call returns, as the call still walks the tables (#378).
+    template <class Call> auto InCore(Call call);
     /// Promiscuous receive handler (#5 (s)): frames addressed to other nodes.
     void Overhear(Ptr<NetDevice> device, Ptr<const Packet> frame, uint16_t protocol,
                   const Address& from, const Address& to, NetDevice::PacketType type);
@@ -198,6 +203,10 @@ private:
     std::map<uint64_t, swarm::core::TimerHandle> m_repairTimers;
     /// How many times the node went down (ClearState).
     uint32_t m_life = 0;
+    /// The calls into the core that are running (InCore), and whether a node
+    /// that went down inside one still has its core to reset.
+    uint32_t m_coreCalls = 0;
+    bool m_resetDue = false;
     /// The last ant and data header received, kept for the storage of their
     /// Path and route (#86). A receive moves it out and, once handled, back, so
     /// one inside another only finds no storage to reuse.
