@@ -198,7 +198,9 @@ TypeId RoutingProtocol::GetTypeId() {
                           BooleanValue(kDefaults.skipRedundantBackward),
                           MakeBooleanAccessor(&RoutingProtocol::m_skipRedundantBackward),
                           MakeBooleanChecker())
-            .AddTraceSource("AntTx", "An ant this node sent (core::AntType byte, broadcast).",
+            .AddTraceSource("AntTx",
+                            "An ant this node sends (core::AntType byte, broadcast), fired just "
+                            "before the send: a sink that takes the node down here stops it.",
                             MakeTraceSourceAccessor(&RoutingProtocol::m_antTx),
                             "ns3::hopnet::RoutingProtocol::AntTxCallback")
             .AddTraceSource("AntOverheard",
@@ -332,7 +334,26 @@ void RoutingProtocol::ClearState() {
     held.swap(m_waiting);
     for (const Held& h : held)
         DropData(h.data);
-    if (m_inter) m_inter->reset();
+    m_resetDue = true;
+    if (m_coreCalls == 0) ResetCore();  // else InCore does, once the call is over
+}
+
+void RoutingProtocol::ResetCore() {
+    // Resetting reports each route it removes, inside a core call as any other:
+    // a sink that takes the node down there makes one more reset due.
+    while (std::exchange(m_resetDue, false)) {
+        if (!m_inter) continue;
+        ++m_coreCalls;
+        m_inter->reset();
+        --m_coreCalls;
+    }
+}
+
+template <class Call> auto RoutingProtocol::InCore(Call call) {
+    ++m_coreCalls;
+    auto result = call();
+    if (--m_coreCalls == 0) ResetCore();
+    return result;
 }
 
 void RoutingProtocol::ScheduleFirstInternalAnt() {
@@ -364,7 +385,7 @@ void RoutingProtocol::InternalAntTick() {
     // error callback): one that takes the node down ends this chain, and
     // DoNodeStart begins the next one.
     const uint32_t life = m_life;
-    const auto ant = m_intra->onInternalAntTimer();
+    const auto ant = InCore([&] { return m_intra->onInternalAntTimer(); });
     if (life != m_life) return;
     SendAnt(ant);
     PurgeWaiting();
@@ -384,7 +405,7 @@ void RoutingProtocol::SendAnt(const swarm::core::RouteDecision<core::Ant>& d) {
 template <class Call>
 void RoutingProtocol::Handle(Call call, Data* data, core::DataHeader* header) {
     const uint32_t life = m_life;
-    const core::Outcome o = call();
+    const core::Outcome o = InCore(call);
     Process(o, life, data, header);
 }
 
@@ -704,7 +725,11 @@ void RoutingProtocol::Overhear(Ptr<NetDevice> /*device*/, Ptr<const Packet> fram
 }
 
 void RoutingProtocol::OnLinkFailure(Ipv4Address neighbor) {
-    if (m_intra) m_intra->onLinkFailure(ToNodeAddress(neighbor));
+    if (!m_intra) return;
+    InCore([&] {
+        m_intra->onLinkFailure(ToNodeAddress(neighbor));
+        return true;
+    });
 }
 
 void RoutingProtocol::OnDataUndelivered(Ptr<const Packet> p, const Ipv4Header& header,

@@ -978,6 +978,18 @@ public:
         m_crashIn = {t, node, kInControlTx, 0.0};
         return *this;
     }
+    /// Node `node` crashes inside the ControlRx trace of the first ant of
+    /// `type` it receives from `t` on; `down` as in CrashInAntTx.
+    Field& CrashInControlRx(double t, uint32_t node, AntType type, double down = -1.0) {
+        m_crashIn = {t, node, kInControlRx - static_cast<int>(type), down};
+        return *this;
+    }
+    /// Node `node` crashes inside the first RouteChanged trace from `t` on that
+    /// reports a route added, or lost; `down` as in CrashInAntTx.
+    Field& CrashInRouteChanged(double t, uint32_t node, bool added, double down = -1.0) {
+        m_crashIn = {t, node, added ? kInRouteAdded : kInRouteLost, down};
+        return *this;
+    }
     /// Inside the AntTx trace of node `node`'s first notification ant, which a
     /// repair's end sends (`early`: inside its ControlTx trace, which the core
     /// fires before the adapter sees the outcome), node `away` moves 10 km off and a data packet arrives
@@ -1140,6 +1152,9 @@ private:
     static constexpr int kInDecision = -2;
     static constexpr int kInOverheard = -3;
     static constexpr int kInControlTx = -4;
+    static constexpr int kInRouteAdded = -5;
+    static constexpr int kInRouteLost = -6;
+    static constexpr int kInControlRx = -10;  ///< minus the ant's type
     struct CrashedIn {
         double t;
         uint32_t node;
@@ -1153,6 +1168,7 @@ private:
             return;
         m_crashArmed = false;
         Ptr<ns3::hopnet::RoutingProtocol> p = Proto(node);
+        Log(std::to_string(node), "crash");
         p->Crash();
         if (m_crashIn->down > 0.0)
             Simulator::Schedule(Seconds(m_crashIn->down), [p] { p->Start(); });
@@ -1218,6 +1234,7 @@ private:
         ++m_run.antRx[{Index(node), kind}];
         m_run.firstAntRx.try_emplace({Index(node), kind}, Now());
         Log(node, "rx ant " + std::to_string(kind));
+        MaybeCrash(Index(node), kInControlRx - kind);
     }
     void AntOverheard(std::string node, uint8_t type) {
         if (type == static_cast<uint8_t>(AntType::ExternalForward))
@@ -1234,6 +1251,7 @@ private:
     }
     void RouteChanged(std::string node, Ipv4Address dest, Ipv4Address, bool added) {
         if (Index(node) == m_src && dest == m_dst) m_run.srcRoutes.emplace_back(Now(), added);
+        MaybeCrash(Index(node), added ? kInRouteAdded : kInRouteLost);
     }
     void IpTx(std::string node, Ptr<const Packet> p, Ptr<Ipv4>, uint32_t interface) {
         for (char ch : node)
@@ -1895,6 +1913,53 @@ private:
     }
 };
 
+/// #378: a trace the core fires in the middle of a call takes the node down.
+/// The rest of that call still runs on the core's tables: nothing it writes is
+/// there afterwards, and nothing it walks is pulled away under it.
+class CrashInsideReportTestCase : public TestCase {
+public:
+    CrashInsideReportTestCase()
+        : TestCase("lifecycle: a crash inside a report of the core leaves no state (#378)") {}
+
+private:
+    void Check(Field f, double stop, const std::string& what) {
+        FieldRun r;
+        HOPNET_RUN_TWICE(f.Sample(3.9, 1).Sample(stop - 0.01, 1), 1, stop, r);
+        NS_TEST_EXPECT_MSG_GT((r.samples[{3.9, 1}].cells), 0u, what << ": cells before");
+        const bool crashed = std::any_of(r.trace.begin(), r.trace.end(), [](const auto& line) {
+            return line.find(" n1 crash") != std::string::npos;
+        });
+        NS_TEST_EXPECT_MSG_EQ(crashed, true, what << ": the crash happened");
+        NS_TEST_EXPECT_MSG_EQ((r.samples[{stop - 0.01, 1}].cells), 0u, what << ": none after it");
+    }
+    void DoRun() override {
+        Field chain({{0, 0, 0}, {200, 0, 0}, {400, 0, 0}});
+        chain.Flow(0, -1, 1.0, 1.0, 1);
+        Field forward = chain;
+        Check(forward.CrashInControlRx(4.0, 1, AntType::InternalForward), 9.0, "forward ant");
+        Field backward = chain;
+        Check(backward.CrashInControlRx(4.0, 1, AntType::Backward), 9.0, "backward ant");
+        // Node 0 leaves: node 1 loses its cells in one walk of the table. Node
+        // 2 comes near again: node 1 adds one.
+        Field lost = chain;
+        Check(lost.Break(4.0, 0).CrashInRouteChanged(4.0, 1, false), 14.0, "route lost");
+        Field added = chain;
+        added.Break(0.5, 2).Move(4.0, 2, Vector(400, 0, 0));
+        Check(added.CrashInRouteChanged(4.0, 1, true), 9.0, "route added");
+        // Started again inside the trace, the node learns its zone afresh.
+        for (const bool rx : {false, true}) {
+            Field again = chain;
+            if (rx)
+                again.CrashInControlRx(4.0, 1, AntType::InternalForward, 0.0);
+            else
+                again.Break(4.0, 0).CrashInRouteChanged(4.0, 1, false, 0.0);
+            FieldRun r;
+            HOPNET_RUN_TWICE(again.Sample(15.0, 1), 1, 15.1, r);
+            NS_TEST_EXPECT_MSG_GT((r.samples[{15.0, 1}].cells), 0u, "learned again");
+        }
+    }
+};
+
 /// #88: the protocol alone is shut down (its radio and interfaces stay up), so
 /// frames still reach node 1 of the chain 0-1-2: it routes no data packet and
 /// learns no route from them.
@@ -2058,6 +2123,7 @@ public:
         AddTestCase(new DownBeforeRunTestCase, TestCase::Duration::QUICK);
         AddTestCase(new CrashInsideCallbackTestCase, TestCase::Duration::QUICK);
         AddTestCase(new NothingCarriedOverTestCase, TestCase::Duration::QUICK);
+        AddTestCase(new CrashInsideReportTestCase, TestCase::Duration::QUICK);
         AddTestCase(new DownNodeIgnoresFramesTestCase, TestCase::Duration::QUICK);
         AddTestCase(new ResumeOnZoneRouteTestCase, TestCase::Duration::QUICK);
         AddTestCase(new DiamondDiscoveryTestCase, TestCase::Duration::QUICK);
