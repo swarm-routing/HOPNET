@@ -183,6 +183,10 @@ public:
     /// its timers and drops the packets it holds.
     void reset();
 
+    /// The configuration this node routes with: the given one, its
+    /// maxPathLength at most what the wire can count (65535).
+    const Config& config() const { return config_; }
+
     /// A local repair toward `dest` is running here.
     bool repairing(NodeAddress dest) const { return repairs_.count(dest) > 0; }
 

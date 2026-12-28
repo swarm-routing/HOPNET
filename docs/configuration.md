@@ -97,7 +97,7 @@ default; a program that uses `core/` alone can set the field.
 | Name | Type | Default | Unit | Range | Source | Set by |
 |---|---|---|---|---|---|---|
 | `historyCapacity` | `std::size_t` | `4096` | (source, SeqNo) entries | ≥ 1 | implementation choice: AntHocNet's history size ([#4](https://github.com/swarm-routing/HOPNET/issues/4); "Duplicate-suppression history size") | rebuild |
-| `maxPathLength` | `std::size_t` | `100` | nodes | 1 to 65535, as the wire stores a route's node count and the hops as `u16`; also the bound of the wire readers and of the hops a packet travels | implementation choice: AntHocNet's bound, above any path in the scenarios here ([#4](https://github.com/swarm-routing/HOPNET/issues/4); "Path cap of an ant") | rebuild |
+| `maxPathLength` | `std::size_t` | `100` | nodes | 1 to 65535, as the wire stores a route's node count and the hops as `u16`; a larger value acts as 65535; also the bound of the wire readers and of the hops a packet travels | implementation choice: AntHocNet's bound, above any path in the scenarios here ([#4](https://github.com/swarm-routing/HOPNET/issues/4); "Path cap of an ant") | rebuild |
 | `intraRtCapacity` | `std::size_t` | `4096` | (neighbour, zone node) cells | ≥ 1 | implementation choice: about four times what the anchor's densest point needs ("IntraRT capacity (cells, neighbour × zone node)") | rebuild |
 | `interRtCapacity` | `std::size_t` | `4096` | destinations | ≥ 1 | implementation choice: the size of the history ("InterRT capacity (destinations)") | rebuild |
 

@@ -16,9 +16,9 @@ namespace hopnet {
 
 namespace {
 
-/// The longest ant and data header there are: a Path or route at the cap the
-/// readers are given, core::Config{}'s. Both formats go through buffers of
-/// these sizes on the stack (#86).
+/// The longest ant and data header at the default cap, core::Config{}'s, which
+/// the module uses. Up to these sizes both formats go through buffers on the
+/// stack (#86); a reader given a larger cap takes a vector (WithBytes).
 constexpr std::size_t kPathCap = core::Config{}.maxPathLength;
 constexpr std::size_t kMaxAntSize =
     core::kAntFixedSize + kPathCap * core::VisitedPath::kHopWireSize;

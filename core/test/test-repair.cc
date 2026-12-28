@@ -662,6 +662,13 @@ void TestSpliceLoop(Checker& c) {
     DataHeader resumed = h;
     c.check(z.resume(resumed).decisions[0].action == RouteAction::Drop,
             "and the buffered packet cannot take the route either");
+
+    // The wire counts a route's nodes in a u16: a cap above it acts as 65535
+    // (#394). The check is on the cap, as splicing a route that long takes
+    // seconds.
+    cfg.maxPathLength = 65536;
+    c.check(InterZone(cfg, intra, clock).config().maxPathLength == 65535,
+            "no cap lets a route past the wire's count");
 }
 
 void TestRepairAtTransitRelay(Checker& c) {

@@ -61,7 +61,8 @@ struct Config {
     std::size_t historyCapacity = 4096;
 
     /// Nodes an ant's Path may hold. Fidelity "Path cap of an ant": 100,
-    /// repo choice (#4); bounded (org rule 7).
+    /// repo choice (#4); bounded (org rule 7). Also bounds a route and the
+    /// hops travelled, which the wire counts in a u16: more acts as 65535.
     std::size_t maxPathLength = 100;
 
     /// IntraRT cells, (neighbour, zone node) pairs. Fidelity "IntraRT
