@@ -52,44 +52,53 @@ std::optional<Cell> IntraZoneTable::cell(NodeAddress column, NodeAddress neighbo
 
 std::size_t IntraZoneTable::removeNeighbour(NodeAddress neighbour) {
     if (rows_.erase(neighbour) == 0) return 0;  // not a row: no cell to look for
-    std::vector<NodeAddress> columns;           // those that lost a cell, ascending
+    std::vector<Key> lost;                      // ascending
     std::erase_if(meta_, [&](const auto& kv) {
         if (kv.first.second != neighbour) return false;
-        columns.push_back(kv.first.first);
-        if (observer_) observer_->onRouteChanged(kv.first.first, neighbour, false);
+        lost.push_back(kv.first);
         return true;
     });
-    for (NodeAddress column : columns)
-        refreshMinHops(column);
-    return pheromone_.eraseNeighbor(neighbour);
+    for (const Key& key : lost)
+        refreshMinHops(key.first);
+    const std::size_t removed = pheromone_.eraseNeighbor(neighbour);
+    reportLost(lost);
+    return removed;
 }
 
 std::size_t IntraZoneTable::removeStale(Time now, Time timeout) {
-    std::vector<NodeAddress> columns;  // those that lost a cell, ascending, once each
-    const std::size_t removed = std::erase_if(meta_, [&](const auto& kv) {
+    std::vector<Key> lost;  // ascending
+    std::erase_if(meta_, [&](const auto& kv) {
         if (now - kv.second.refreshed < timeout) return false;
         const auto [column, neighbour] = kv.first;
         pheromone_.erase(column, neighbour);
         if (const auto row = rows_.find(neighbour); --row->second == 0) rows_.erase(row);
-        if (columns.empty() || columns.back() != column) columns.push_back(column);
-        if (observer_) observer_->onRouteChanged(column, neighbour, false);
+        lost.push_back(kv.first);
         return true;
     });
-    for (NodeAddress column : columns)
-        refreshMinHops(column);
-    return removed;
+    for (std::size_t i = 0; i < lost.size(); ++i)  // each column once
+        if (i == 0 || lost[i].first != lost[i - 1].first) refreshMinHops(lost[i].first);
+    reportLost(lost);
+    return lost.size();
+}
+
+void IntraZoneTable::reportLost(const std::vector<Key>& cells) const {
+    if (!observer_) return;
+    for (const auto& [column, neighbour] : cells)
+        observer_->onRouteChanged(column, neighbour, false);
 }
 
 void IntraZoneTable::clear() {
+    std::vector<Key> lost;
     if (observer_) {
         for (const auto& kv : meta_)
-            observer_->onRouteChanged(kv.first.first, kv.first.second, false);
+            lost.push_back(kv.first);
     }
     pheromone_.clear();
     meta_.clear();
     rows_.clear();
     minHops_.clear();
     byHops_.clear();
+    reportLost(lost);
 }
 
 std::vector<NodeAddress> IntraZoneTable::neighbours() const {

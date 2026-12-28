@@ -56,6 +56,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <limits>
 #include <map>
 #include <optional>
 #include <set>
@@ -907,6 +908,8 @@ struct FieldRun {
     std::vector<std::pair<int64_t, bool>> srcRoutes;
     /// IntraRtCells() of the node MaybeCrash crashed, once that event is over.
     std::optional<uint32_t> cellsAfterCrash;
+    int64_t crashedAt = -1;   ///< when MaybeCrash did
+    uint32_t udpAtCrash = 0;  ///< UDP packets that node still sent at that instant
     std::map<std::pair<double, uint32_t>, Checkpoint> samples;  ///< (time s, node)
 };
 
@@ -1025,6 +1028,17 @@ public:
     }
     /// Node `node` crashes for good inside the AntOverheard trace of the first
     /// external forward ant it overhears.
+    /// Takes the node down inside one of the core's five trace sources, by name.
+    Field& DownInCoreTrace(double t, uint32_t node, const std::string& source, bool shutdown,
+                           double down) {
+        const std::map<std::string, int> where{{"ControlTx", kInControlTx},
+                                               {"ControlRx", kInControlRx},
+                                               {"RouteChanged", kInRouteLost},
+                                               {"DataDecision", kInDecision},
+                                               {"StateSize", kInStateSize}};
+        m_crashIn = {t, node, where.at(source), down, shutdown};
+        return *this;
+    }
     Field& CrashInAntOverheard(uint32_t node) {
         m_crashIn = {0.0, node, kInOverheard, -1.0};
         return *this;
@@ -1099,6 +1113,7 @@ public:
             p->TraceConnect("AntOverheard", ctx, MakeCallback(&Field::AntOverheard, this));
             p->TraceConnect("DataDecision", ctx, MakeCallback(&Field::DataDecision, this));
             p->TraceConnect("RouteChanged", ctx, MakeCallback(&Field::RouteChanged, this));
+            p->TraceConnect("StateSize", ctx, MakeCallback(&Field::StateSize, this));
             Ptr<Ipv4L3Protocol> l3 = nodes.Get(i)->GetObject<Ipv4L3Protocol>();
             l3->TraceConnect("Tx", ctx, MakeCallback(&Field::IpTx, this));
             l3->TraceConnect("Drop", ctx, MakeCallback(&Field::IpDrop, this));
@@ -1179,12 +1194,14 @@ private:
     static constexpr int kInControlTx = -4;
     static constexpr int kInRouteAdded = -5;
     static constexpr int kInRouteLost = -6;
+    static constexpr int kInStateSize = -7;
     static constexpr int kInControlRx = -10;  ///< minus the ant's type
     struct CrashedIn {
         double t;
         uint32_t node;
         int where;  ///< an ant's type (AntTx), or one of the kIn* above
         double down;
+        bool shutdown = false;  ///< Shutdown() instead of Crash()
     };
 
     void MaybeCrash(uint32_t node, int where) {
@@ -1194,7 +1211,11 @@ private:
         m_crashArmed = false;
         Ptr<ns3::hopnet::RoutingProtocol> p = Proto(node);
         Log(std::to_string(node), "crash");
-        p->Crash();
+        m_run.crashedAt = Now();
+        if (m_crashIn->shutdown)
+            p->Shutdown();
+        else
+            p->Crash();
         if (m_crashIn->down > 0.0)
             Simulator::Schedule(Seconds(m_crashIn->down), [p] { p->Start(); });
         else if (m_crashIn->down == 0.0)
@@ -1276,6 +1297,7 @@ private:
         Log(node, os.str());
         MaybeCrash(Index(node), kInDecision);
     }
+    void StateSize(std::string node, uint32_t, uint32_t) { MaybeCrash(Index(node), kInStateSize); }
     void RouteChanged(std::string node, Ipv4Address dest, Ipv4Address, bool added) {
         if (Index(node) == m_src && dest == m_dst) m_run.srcRoutes.emplace_back(Now(), added);
         if (m_dataInResetArmed && !added && !m_crashArmed && Index(node) == m_crashIn->node) {
@@ -1290,6 +1312,11 @@ private:
         MaybeCrash(Index(node), added ? kInRouteAdded : kInRouteLost);
     }
     void IpTx(std::string node, Ptr<const Packet> p, Ptr<Ipv4>, uint32_t interface) {
+        if (Now() == m_run.crashedAt && Index(node) == m_crashIn->node) {
+            Ipv4Header ip;  // ants and data are UDP; ns-3's ICMP for a dropped packet is not
+            p->PeekHeader(ip);
+            if (ip.GetProtocol() == 17) ++m_run.udpAtCrash;
+        }
         for (char ch : node)
             m_run.txDigest = (m_run.txDigest ^ static_cast<uint8_t>(ch)) * 0x100000001b3ull;
         for (uint8_t b : Bytes(p))
@@ -1973,6 +2000,36 @@ private:
         CheckCrash(r, what);
         NS_TEST_EXPECT_MSG_EQ((r.samples[{stop - 0.01, 1}].cells), 0u, what << ": none after it");
     }
+    /// `f` takes node 1 down; both others leave at 14 s, so that from then on
+    /// every internal ant node 1 sends is its own.
+    void CheckDown(Field f, bool restarted, const std::string& what) {
+        FieldRun r;
+        f.Break(14.0, 0).Break(14.0, 2);
+        HOPNET_RUN_TWICE(f.Sample(3.9, 1).Sample(13.9, 1), 1, 23.0, r);
+        CheckCrash(r, what);
+        NS_TEST_EXPECT_MSG_EQ(r.udpAtCrash, 0u, what << ": the packet in hand is not sent");
+        NS_TEST_EXPECT_MSG_GT((r.samples[{3.9, 1}].cells), 0u, what << ": cells before");
+        NS_TEST_EXPECT_MSG_EQ((r.samples[{13.9, 1}].cells > 0), restarted, what << ": cells after");
+        int64_t down = std::numeric_limits<int64_t>::max();
+        int64_t last = 0;
+        int later = 0;    // what node 1 traces after the event that took it down
+        int periods = 0;  // between its own internal ants, once alone
+        for (const std::string& line : r.trace) {
+            const int64_t t = std::stoll(line);
+            if (line.find(" n1 crash") != std::string::npos) down = t;
+            if (t <= down || line.find(" n1 ") == std::string::npos) continue;
+            ++later;
+            if (t < Seconds(14.1).GetNanoSeconds() || line.find(" tx ant 0") == std::string::npos)
+                continue;
+            if (last > 0) {
+                ++periods;
+                NS_TEST_EXPECT_MSG_EQ(t - last, Seconds(2.0).GetNanoSeconds(), what << ": a chain");
+            }
+            last = t;
+        }
+        NS_TEST_EXPECT_MSG_EQ((later > 0), restarted, what << ": heard of again");
+        NS_TEST_EXPECT_MSG_EQ((periods >= 3), restarted, what << ": one chain of internal ants");
+    }
     void CheckData(Field f, const std::string& what, bool inReset = false) {
         FieldRun r;
         HOPNET_RUN_TWICE(f.Sample(6.5, 1), 1, 6.6, r);
@@ -2011,6 +2068,23 @@ private:
             HOPNET_RUN_TWICE(again.Sample(15.0, 1), 1, 15.1, r);
             CheckCrash(r, rx ? "restarted in ControlRx" : "restarted in RouteChanged");
             NS_TEST_EXPECT_MSG_GT((r.samples[{15.0, 1}].cells), 0u, "learned again");
+        }
+        // Each of the core's trace sources, both ways down, for good and
+        // started again: nothing is left, nothing is sent while down, and one
+        // chain of internal ants goes on after a restart.
+        for (const std::string source :
+             {"ControlTx", "ControlRx", "RouteChanged", "DataDecision", "StateSize"}) {
+            for (const bool shutdown : {false, true}) {
+                for (const double down : {-1.0, 0.0}) {
+                    Field f = chain;
+                    // These two need a table that changes: a lost neighbour.
+                    if (source == "RouteChanged" || source == "StateSize") f.Break(4.0, 0);
+                    f.Flow(0, 2, 4.0, 1.0, 12).DownInCoreTrace(4.0, 1, source, shutdown, down);
+                    CheckDown(f, down == 0.0,
+                              source + (shutdown ? ", shut down" : ", crashed") +
+                                  (down == 0.0 ? " and started" : ""));
+                }
+            }
         }
         // A packet that arrives inside the trace after the restart, or inside
         // the reset's own report of a lost route, does not meet the tables from
