@@ -334,14 +334,15 @@ void RoutingProtocol::ClearState() {
     held.swap(m_waiting);
     for (const Held& h : held)
         DropData(h.data);
-    m_resetDue = true;
+    ++m_resets;
     if (m_coreCalls == 0) ResetCore();  // else InCore does, once the call is over
 }
 
 void RoutingProtocol::ResetCore() {
     // Resetting reports each route it removes, inside a core call as any other:
     // a sink that takes the node down there makes one more reset due.
-    while (std::exchange(m_resetDue, false)) {
+    // Each counts as pending until it is over.
+    for (; m_resets > 0; --m_resets) {
         if (!m_inter) continue;
         ++m_coreCalls;
         m_inter->reset();
@@ -404,7 +405,7 @@ void RoutingProtocol::SendAnt(const swarm::core::RouteDecision<core::Ant>& d) {
 
 template <class Call>
 void RoutingProtocol::Handle(Call call, Data* data, core::DataHeader* header) {
-    if (m_resetDue) {
+    if (m_resets > 0) {
         // A trace restarted the node inside a core call, and its tables are
         // still those from before: it takes nothing in until they are reset.
         if (data) DropData(*data);
@@ -712,7 +713,7 @@ void RoutingProtocol::Overhear(Ptr<NetDevice> /*device*/, Ptr<const Packet> fram
     // Only frames addressed to another node: the rest arrive through the
     // control socket. Only HOPNET's ants (UDP kHopnetPort both ways); the core
     // decides what an overheard ant means.
-    if (type != NetDevice::PACKET_OTHERHOST || !m_inter || IsDown() || m_resetDue) return;
+    if (type != NetDevice::PACKET_OTHERHOST || !m_inter || IsDown() || m_resets > 0) return;
     Ptr<Packet> q = frame->Copy();
     Ipv4Header ip;
     if (q->GetSize() < ip.GetSerializedSize()) return;
@@ -731,7 +732,7 @@ void RoutingProtocol::Overhear(Ptr<NetDevice> /*device*/, Ptr<const Packet> fram
 }
 
 void RoutingProtocol::OnLinkFailure(Ipv4Address neighbor) {
-    if (!m_intra || m_resetDue) return;
+    if (!m_intra || m_resets > 0) return;
     InCore([&] {
         m_intra->onLinkFailure(ToNodeAddress(neighbor));
         return true;

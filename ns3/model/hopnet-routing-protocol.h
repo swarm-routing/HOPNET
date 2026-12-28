@@ -203,10 +203,10 @@ private:
     std::map<uint64_t, swarm::core::TimerHandle> m_repairTimers;
     /// How many times the node went down (ClearState).
     uint32_t m_life = 0;
-    /// The calls into the core that are running (InCore), and whether a node
-    /// that went down inside one still has its core to reset.
+    /// The calls into the core that are running (InCore), and how many resets
+    /// of it are due or running: until there is none, the core takes nothing in.
     uint32_t m_coreCalls = 0;
-    bool m_resetDue = false;
+    uint32_t m_resets = 0;
     /// Flood re-broadcasts waiting out their jitter (#306), at most
     /// Config::historyCapacity.
     std::size_t m_jitteredBroadcasts = 0;

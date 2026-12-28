@@ -998,6 +998,12 @@ public:
         m_dataAfterRestart = true;
         return *this;
     }
+    /// The first route the crashed node's own reset then reports lost hands it
+    /// that packet, after one more crash and restart if `again`.
+    Field& DataInReset(bool again) {
+        m_dataInReset = again;
+        return *this;
+    }
     /// Inside the AntTx trace of node `node`'s first notification ant, which a
     /// repair's end sends (`early`: inside its ControlTx trace, which the core
     /// fires before the adapter sees the outcome), node `away` moves 10 km off and a data packet arrives
@@ -1064,6 +1070,7 @@ public:
 
         m_run = FieldRun{};
         m_crashArmed = m_crashIn.has_value();
+        m_dataInResetArmed = m_dataInReset.has_value();
         m_repairAgainArmed = m_repairAgain.has_value();
         m_nodes = nodes;
         m_dst = m_dstIndex >= 0 ? ifs.GetAddress(static_cast<uint32_t>(m_dstIndex))
@@ -1261,6 +1268,15 @@ private:
     }
     void RouteChanged(std::string node, Ipv4Address dest, Ipv4Address, bool added) {
         if (Index(node) == m_src && dest == m_dst) m_run.srcRoutes.emplace_back(Now(), added);
+        if (m_dataInResetArmed && !added && !m_crashArmed && Index(node) == m_crashIn->node) {
+            m_dataInResetArmed = false;
+            Log(node, "lost in the reset");
+            if (*m_dataInReset) {
+                Proto(Index(node))->Crash();
+                Proto(Index(node))->Start();
+            }
+            InjectUnroutable(Index(node), 0);
+        }
         MaybeCrash(Index(node), added ? kInRouteAdded : kInRouteLost);
     }
     void IpTx(std::string node, Ptr<const Packet> p, Ptr<Ipv4>, uint32_t interface) {
@@ -1327,6 +1343,8 @@ private:
     std::optional<uint32_t> m_downBeforeRun;
     bool m_crashArmed = false;
     bool m_dataAfterRestart = false;
+    std::optional<bool> m_dataInReset;
+    bool m_dataInResetArmed = false;
     std::optional<std::pair<uint32_t, uint32_t>> m_repairAgain;  ///< (node, away)
     bool m_repairAgainEarly = false;
     bool m_repairAgainArmed = false;
@@ -1935,6 +1953,7 @@ public:
 private:
     void CheckCrash(const FieldRun& r, const std::string& what) {
         NS_TEST_ASSERT_MSG_EQ(r.cellsAfterCrash.has_value(), true, what << ": the crash happened");
+        if (!r.cellsAfterCrash) return;  // the assertion returns only by default
         NS_TEST_EXPECT_MSG_EQ(*r.cellsAfterCrash, 0u, what << ": no cell right after it");
     }
     void Check(Field f, double stop, const std::string& what) {
@@ -1943,6 +1962,19 @@ private:
         NS_TEST_EXPECT_MSG_GT((r.samples[{3.9, 1}].cells), 0u, what << ": cells before");
         CheckCrash(r, what);
         NS_TEST_EXPECT_MSG_EQ((r.samples[{stop - 0.01, 1}].cells), 0u, what << ": none after it");
+    }
+    void CheckData(Field f, const std::string& what, bool inReset = false) {
+        FieldRun r;
+        HOPNET_RUN_TWICE(f.Sample(6.5, 1), 1, 6.6, r);
+        CheckCrash(r, what);
+        NS_TEST_EXPECT_MSG_EQ((r.samples[{6.5, 1}].waiting), 0u, what << ": not held");
+        const auto lines = [&r](const std::string& text) {
+            return std::count_if(r.trace.begin(), r.trace.end(), [&](const std::string& line) {
+                return line.find(text) != std::string::npos;
+            });
+        };
+        NS_TEST_EXPECT_MSG_EQ(lines(" n1 lost in the reset"), (inReset ? 1 : 0), what);
+        NS_TEST_EXPECT_MSG_EQ(lines(" n1 data "), 0, what << ": not routed");
     }
     void DoRun() override {
         Field chain({{0, 0, 0}, {200, 0, 0}, {400, 0, 0}});
@@ -1970,19 +2002,15 @@ private:
             CheckCrash(r, rx ? "restarted in ControlRx" : "restarted in RouteChanged");
             NS_TEST_EXPECT_MSG_GT((r.samples[{15.0, 1}].cells), 0u, "learned again");
         }
-        // A packet that arrives inside the trace, after the restart, does not
-        // meet the tables from before the crash: no decision, nothing held.
-        Field data = chain;  // its flow starts after the run
-        data.Flow(0, 2, 8.0, 1.0, 1)
-            .CrashInControlRx(4.0, 1, AntType::InternalForward, 0.0)
-            .DataAfterRestart();
-        FieldRun r;
-        HOPNET_RUN_TWICE(data.Sample(6.5, 1), 1, 6.6, r);
-        CheckCrash(r, "data after the restart");
-        NS_TEST_EXPECT_MSG_EQ((r.samples[{6.5, 1}].waiting), 0u, "the packet is not held");
-        for (const std::string& line : r.trace)
-            NS_TEST_EXPECT_MSG_EQ((line.find(" n1 data ") == std::string::npos), true,
-                                  "nor routed: " << line);
+        // A packet that arrives inside the trace after the restart, or inside
+        // the reset's own report of a lost route, does not meet the tables from
+        // before the crash: no decision, nothing held.
+        Field base = chain;  // its flow starts after the run
+        base.Flow(0, 2, 8.0, 1.0, 1).CrashInControlRx(4.0, 1, AntType::InternalForward, 0.0);
+        Field after = base, reset = base, twice = base;
+        CheckData(after.DataAfterRestart(), "data after the restart");
+        CheckData(reset.DataInReset(false), "data in the reset", true);
+        CheckData(twice.DataInReset(true), "a crash and data in the reset", true);
     }
 };
 
