@@ -189,6 +189,16 @@ private:
                                   "written either way, a Path of " << n);
             const auto deepBack = ns3::hopnet::DecodeAntPacket(FromBytes(coded), n);
             NS_TEST_EXPECT_MSG_EQ((deepBack && *deepBack == deep), true, "an ant's Path of " << n);
+            // A VisitedPath holds one node at least; a cap of 0 still refuses it.
+            deep.path = swarm::core::VisitedPath(1);
+            for (const std::size_t nodes : {0, 1}) {
+                if (nodes == 1) deep.path.push(0x0A010001, 0.001);
+                for (const std::size_t cap : {0, 1})
+                    NS_TEST_EXPECT_MSG_EQ(
+                        ns3::hopnet::DecodeAntPacket(ns3::hopnet::MakeAntPacket(deep), cap)
+                            .has_value(),
+                        nodes <= cap, "a Path of " << nodes << " under a cap of " << cap);
+            }
             NS_TEST_EXPECT_MSG_EQ(ns3::hopnet::DecodeAntPacket(FromBytes(coded), kCap).has_value(),
                                   n == kCap, "refused over the caller's cap");
             Ptr<Packet> wq = ns3::hopnet::AddDataHeader(payload, 0, wide);
