@@ -163,8 +163,10 @@ void IntraZone::purgeStaleNeighbours() {
         silent.push_back(kv.first);
         return true;
     });
-    for (NodeAddress neighbour : silent)
-        table_.removeNeighbour(neighbour);
+    for (NodeAddress neighbour : silent) {
+        // An observer of the removal before may have heard this one again.
+        if (!lastHeard_.contains(neighbour)) table_.removeNeighbour(neighbour);
+    }
     // The stale-entry rule: the same timeout, per cell. A row it empties has
     // no loss timer to keep (lastHeard_ holds rows only).
     if (table_.removeStale(now, config_.neighbourTimeout()) > 0) {

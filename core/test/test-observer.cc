@@ -740,6 +740,9 @@ void TestReportReentry(Checker& c) {
         net.period();
         IntraZone& s = net.intra(S);
         const std::size_t cells = s.table().size();
+        const std::vector<NodeAddress> columns = s.table().zone();
+        const std::vector<NodeAddress> left =
+            wholeRow ? std::vector<NodeAddress>{} : std::vector<NodeAddress>{E};
         const Time timeout = Config{}.neighbourTimeout();
         if (!wholeRow) {
             net.clock().set(timeout / 2);
@@ -754,12 +757,36 @@ void TestReportReentry(Checker& c) {
         };
         s.onInternalAntTimer();
         c.check(obs.fired && cells > 2, "cells were lost");
-        c.check(s.table().size() == (wholeRow ? 0u : 1u) &&
-                    s.table().neighbours().size() == s.table().size() &&
-                    s.table().zone().size() == s.table().size() &&
-                    s.table().pheromone().size() == s.table().size(),
+        c.check(s.table().size() == left.size() && s.table().neighbours() == left &&
+                    s.table().zone() == left && s.table().peripheral(1) == left &&
+                    s.table().pheromone().size() == left.size(),
                 "the cells and every index agree");
+        for (NodeAddress column : columns)
+            c.check(s.table().minHops(column) ==
+                        (std::ranges::count(left, column) ? std::optional<int>(1) : std::nullopt),
+                    "the fewest hops of a column that stayed, none of one that went");
         c.check(obs.routes.size() == cells - s.table().size(), "each cell reported lost once");
+    }
+    {  // Two neighbours fall silent; the report of the first brings an ant of the second.
+        Reenter obs;
+        Net net = fig41(1, {}, &obs);
+        net.period();
+        IntraZone& s = net.intra(S);
+        const Time timeout = Config{}.neighbourTimeout();
+        net.clock().set(timeout);
+        obs.then = [&](NodeAddress, NodeAddress nextHop, bool added) {
+            if (added) return;
+            obs.fired = true;
+            c.check(nextHop == C, "C goes first");
+            neighbours(s, {E}, 1000);
+        };
+        s.onInternalAntTimer();
+        c.check(obs.fired && s.table().neighbours() == std::vector<NodeAddress>{E} &&
+                    s.table().zone() == std::vector<NodeAddress>{E},
+                "E was heard again and stays");
+        net.clock().set(2 * timeout);
+        s.onInternalAntTimer();
+        c.check(s.table().size() == 0, "until it is silent for the timeout again");
     }
     // The answer to M's repair: its report ends the repair, or loses the record.
     for (const bool endsRepair : {true, false}) {
@@ -781,6 +808,31 @@ void TestReportReentry(Checker& c) {
         c.check(obs.fired, "M's repair was answered");
         c.check(net.inter(M).repairing(T) != endsRepair, "a repair without its record goes on");
         c.check((net.inter(M).table().find(T, 0.0) != nullptr) == endsRepair, "the record");
+    }
+    // M's new record, and its report starts a repair: after ending the one the
+    // record answers, or with none before. The new repair is not answered yet.
+    for (const bool repaired : {true, false}) {
+        Reenter obs;
+        Net net = fig41(1, {}, &obs);
+        net.send(S, T);
+        net.cut(M, O);
+        net.intra(M).onLinkFailure(O);
+        std::uint64_t started = 0;
+        obs.then = [&](NodeAddress dest, NodeAddress nextHop, bool added) {
+            if (dest != T || nextHop != R || !added) return;
+            obs.fired = true;
+            c.check(net.inter(M).repairing(T) == repaired, "a repair before");
+            if (repaired) net.inter(M).onRepairTimeout(T, 1);
+            DataHeader h{.source = S,
+                         .destination = T,
+                         .target = M,
+                         .travelled = 2,
+                         .route = {S, D, M, V, T}};  // V: not in M's zone
+            started = net.inter(M).routeData(h, I).repairId;
+        };
+        net.send(repaired ? S : M, T);
+        c.check(obs.fired && started != 0, "the report started a repair");
+        c.check(net.inter(M).repairing(T), "which goes on");
     }
 }
 
