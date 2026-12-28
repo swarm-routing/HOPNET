@@ -404,6 +404,12 @@ void RoutingProtocol::SendAnt(const swarm::core::RouteDecision<core::Ant>& d) {
 
 template <class Call>
 void RoutingProtocol::Handle(Call call, Data* data, core::DataHeader* header) {
+    if (m_resetDue) {
+        // A trace restarted the node inside a core call, and its tables are
+        // still those from before: it takes nothing in until they are reset.
+        if (data) DropData(*data);
+        return;
+    }
     const uint32_t life = m_life;
     const core::Outcome o = InCore(call);
     Process(o, life, data, header);
@@ -706,7 +712,7 @@ void RoutingProtocol::Overhear(Ptr<NetDevice> /*device*/, Ptr<const Packet> fram
     // Only frames addressed to another node: the rest arrive through the
     // control socket. Only HOPNET's ants (UDP kHopnetPort both ways); the core
     // decides what an overheard ant means.
-    if (type != NetDevice::PACKET_OTHERHOST || !m_inter || IsDown()) return;
+    if (type != NetDevice::PACKET_OTHERHOST || !m_inter || IsDown() || m_resetDue) return;
     Ptr<Packet> q = frame->Copy();
     Ipv4Header ip;
     if (q->GetSize() < ip.GetSerializedSize()) return;
@@ -725,7 +731,7 @@ void RoutingProtocol::Overhear(Ptr<NetDevice> /*device*/, Ptr<const Packet> fram
 }
 
 void RoutingProtocol::OnLinkFailure(Ipv4Address neighbor) {
-    if (!m_intra) return;
+    if (!m_intra || m_resetDue) return;
     InCore([&] {
         m_intra->onLinkFailure(ToNodeAddress(neighbor));
         return true;

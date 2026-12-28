@@ -895,6 +895,8 @@ struct FieldRun {
     std::map<uint32_t, uint32_t> interRt;     ///< InterRtRecords() at the end
     /// RouteChanged at the flow's source for the flow's destination: (time, added).
     std::vector<std::pair<int64_t, bool>> srcRoutes;
+    /// IntraRtCells() of the node MaybeCrash crashed, once that event is over.
+    std::optional<uint32_t> cellsAfterCrash;
     std::map<std::pair<double, uint32_t>, Checkpoint> samples;  ///< (time s, node)
 };
 
@@ -988,6 +990,12 @@ public:
     /// reports a route added, or lost; `down` as in CrashInAntTx.
     Field& CrashInRouteChanged(double t, uint32_t node, bool added, double down = -1.0) {
         m_crashIn = {t, node, added ? kInRouteAdded : kInRouteLost, down};
+        return *this;
+    }
+    /// The trace that crashes and restarts a node then hands it a data packet,
+    /// still inside the trace, whose next Path node is unknown.
+    Field& DataAfterRestart() {
+        m_dataAfterRestart = true;
         return *this;
     }
     /// Inside the AntTx trace of node `node`'s first notification ant, which a
@@ -1174,6 +1182,8 @@ private:
             Simulator::Schedule(Seconds(m_crashIn->down), [p] { p->Start(); });
         else if (m_crashIn->down == 0.0)
             p->Start();
+        if (m_dataAfterRestart) InjectUnroutable(node, 0);
+        Simulator::ScheduleNow([this, p] { m_run.cellsAfterCrash = p->IntraRtCells(); });
     }
 
     static uint32_t Index(const std::string& context) {
@@ -1316,6 +1326,7 @@ private:
     std::optional<CrashedIn> m_crashIn;
     std::optional<uint32_t> m_downBeforeRun;
     bool m_crashArmed = false;
+    bool m_dataAfterRestart = false;
     std::optional<std::pair<uint32_t, uint32_t>> m_repairAgain;  ///< (node, away)
     bool m_repairAgainEarly = false;
     bool m_repairAgainArmed = false;
@@ -1922,14 +1933,15 @@ public:
         : TestCase("lifecycle: a crash inside a report of the core leaves no state (#378)") {}
 
 private:
+    void CheckCrash(const FieldRun& r, const std::string& what) {
+        NS_TEST_ASSERT_MSG_EQ(r.cellsAfterCrash.has_value(), true, what << ": the crash happened");
+        NS_TEST_EXPECT_MSG_EQ(*r.cellsAfterCrash, 0u, what << ": no cell right after it");
+    }
     void Check(Field f, double stop, const std::string& what) {
         FieldRun r;
         HOPNET_RUN_TWICE(f.Sample(3.9, 1).Sample(stop - 0.01, 1), 1, stop, r);
         NS_TEST_EXPECT_MSG_GT((r.samples[{3.9, 1}].cells), 0u, what << ": cells before");
-        const bool crashed = std::any_of(r.trace.begin(), r.trace.end(), [](const auto& line) {
-            return line.find(" n1 crash") != std::string::npos;
-        });
-        NS_TEST_EXPECT_MSG_EQ(crashed, true, what << ": the crash happened");
+        CheckCrash(r, what);
         NS_TEST_EXPECT_MSG_EQ((r.samples[{stop - 0.01, 1}].cells), 0u, what << ": none after it");
     }
     void DoRun() override {
@@ -1955,8 +1967,22 @@ private:
                 again.Break(4.0, 0).CrashInRouteChanged(4.0, 1, false, 0.0);
             FieldRun r;
             HOPNET_RUN_TWICE(again.Sample(15.0, 1), 1, 15.1, r);
+            CheckCrash(r, rx ? "restarted in ControlRx" : "restarted in RouteChanged");
             NS_TEST_EXPECT_MSG_GT((r.samples[{15.0, 1}].cells), 0u, "learned again");
         }
+        // A packet that arrives inside the trace, after the restart, does not
+        // meet the tables from before the crash: no decision, nothing held.
+        Field data = chain;  // its flow starts after the run
+        data.Flow(0, 2, 8.0, 1.0, 1)
+            .CrashInControlRx(4.0, 1, AntType::InternalForward, 0.0)
+            .DataAfterRestart();
+        FieldRun r;
+        HOPNET_RUN_TWICE(data.Sample(6.5, 1), 1, 6.6, r);
+        CheckCrash(r, "data after the restart");
+        NS_TEST_EXPECT_MSG_EQ((r.samples[{6.5, 1}].waiting), 0u, "the packet is not held");
+        for (const std::string& line : r.trace)
+            NS_TEST_EXPECT_MSG_EQ((line.find(" n1 data ") == std::string::npos), true,
+                                  "nor routed: " << line);
     }
 };
 
