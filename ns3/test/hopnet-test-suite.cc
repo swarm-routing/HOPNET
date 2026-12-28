@@ -908,6 +908,8 @@ struct FieldRun {
     std::vector<std::pair<int64_t, bool>> srcRoutes;
     /// IntraRtCells() of the node MaybeCrash crashed, once that event is over.
     std::optional<uint32_t> cellsAfterCrash;
+    int64_t crashedAt = -1;   ///< when MaybeCrash did
+    uint32_t udpAtCrash = 0;  ///< UDP packets that node still sent at that instant
     std::map<std::pair<double, uint32_t>, Checkpoint> samples;  ///< (time s, node)
 };
 
@@ -1209,6 +1211,7 @@ private:
         m_crashArmed = false;
         Ptr<ns3::hopnet::RoutingProtocol> p = Proto(node);
         Log(std::to_string(node), "crash");
+        m_run.crashedAt = Now();
         if (m_crashIn->shutdown)
             p->Shutdown();
         else
@@ -1309,6 +1312,11 @@ private:
         MaybeCrash(Index(node), added ? kInRouteAdded : kInRouteLost);
     }
     void IpTx(std::string node, Ptr<const Packet> p, Ptr<Ipv4>, uint32_t interface) {
+        if (Now() == m_run.crashedAt && Index(node) == m_crashIn->node) {
+            Ipv4Header ip;  // ants and data are UDP; ns-3's ICMP for a dropped packet is not
+            p->PeekHeader(ip);
+            if (ip.GetProtocol() == 17) ++m_run.udpAtCrash;
+        }
         for (char ch : node)
             m_run.txDigest = (m_run.txDigest ^ static_cast<uint8_t>(ch)) * 0x100000001b3ull;
         for (uint8_t b : Bytes(p))
@@ -1999,6 +2007,7 @@ private:
         f.Break(14.0, 0).Break(14.0, 2);
         HOPNET_RUN_TWICE(f.Sample(3.9, 1).Sample(13.9, 1), 1, 23.0, r);
         CheckCrash(r, what);
+        NS_TEST_EXPECT_MSG_EQ(r.udpAtCrash, 0u, what << ": the packet in hand is not sent");
         NS_TEST_EXPECT_MSG_GT((r.samples[{3.9, 1}].cells), 0u, what << ": cells before");
         NS_TEST_EXPECT_MSG_EQ((r.samples[{13.9, 1}].cells > 0), restarted, what << ": cells after");
         int64_t down = std::numeric_limits<int64_t>::max();
