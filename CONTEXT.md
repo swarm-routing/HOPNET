@@ -25,7 +25,7 @@ source is this repository's own.
 - **Bordercaster**: a node that bordercasts an external forward ant; the nodes an ant's Path lists.
 - **Deposit**: the pheromone an ant adds to a cell: the deposit scale ε divided by the path time it measured (thesis eqs. 4.1 and 4.3).
 - **Deposit scale, ε**: the constant in that division; the parameter `epsilon` (thesis p. 26).
-- **Evaporation, E**: the share of pheromone the other neighbours' cells of a column lose at each ant (thesis eq. 4.2).
+- **Evaporation, E**: the share of pheromone the other neighbours' cells of a column lose when an ant adds a deposit to that column (thesis eq. 4.2).
 - **Error ant**: tells the source that a local repair failed (thesis p. 29).
 - **External ant**: an ant that travels between zones to find a destination (thesis §4.2).
 - **Internal ant**: an ant that stays in its source's zone and keeps the IntraRT fresh (thesis §4.1).
