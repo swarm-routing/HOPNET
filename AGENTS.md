@@ -35,6 +35,7 @@ ns3/        contrib module `hopnet` (GPL-2.0-only), compiling core/ on swarm-cor
                                    links broken mid-flow: re-route, local repair, held queue (#95)
 docs/       fidelity sheet (thesis section -> implementation), parameters with sources and the unknowns; anchor-verdict.md (the written infeasibility verdict, 2026-11-14; confirmed on ns-3.49, 2026-12-22)
 tools/bench/campaigns/  campaign plans: smoke.yaml (the change-test smoke against the base), pilot.yaml (the anchor's 5-seed pilot `pilot-1`, #5), pilot-2.yaml (the same after readings (n)–(r), ADR-0002), pilot-3.yaml (the same after readings (s) and (t), ADR-0002 amendment), anchor-confirm-349b.yaml (the verdict's confirmation on ns-3.49, #302; cells in results/cells/anchor-confirm-349b/)
+.devcontainer/   devcontainer.json (ns3-dev:latest-debug, pinned by digest) and post-create.sh: clones ns3.yml's dependencies beside the checkout, builds hopnet, runs its suite (#154)
 .github/workflows/benchmark-cell.yml   one benchmark cell at a pinned source_sha (reusable-benchmark-cell.yml, build mode); dispatched by ns3-campaign
 ```
 

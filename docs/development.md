@@ -138,8 +138,23 @@ this checkout at `/src`; ns-3 is at `/opt/ns-3`, and `ns3-build-contrib
 --help` lists the build options. Set `NS3_IMAGE` for another profile
 (`ghcr.io/swarm-routing/ns3-dev:latest-sanitized`, or a pinned ns-3 release
 such as `3.48-debug`); the images are described in
-swarm-routing/sim-containers ("Which image"). There is no `.devcontainer/`
-yet.
+swarm-routing/sim-containers ("Which image").
+
+**Dev container** ([`.devcontainer/`](../.devcontainer/)): open the repository
+in GitHub Codespaces or in VS Code ("Dev Containers: Reopen in Container"), or
+run `devcontainer up --workspace-folder .`. It starts from
+`ghcr.io/swarm-routing/ns3-dev:latest-debug`, pinned by digest (how to bump it
+is beside the pin in `devcontainer.json`). `post-create.sh` clones the
+`dependencies:` of `.github/workflows/ns3.yml` (swarm-adapter-ns3 and
+ns3-tools) beside this checkout at their tags, builds `hopnet` with them on the
+image's ns-3 tree, and runs its suite, `core/`'s tests included. A checkout of
+theirs already there is built as it is, and the script says at the end when it
+is not at the tag CI uses. Building runs that checkout's code with write access
+to your workspace, so keep only checkouts you trust there. The tree links to
+your checkout, so after an edit `./ns3 build && ./test.py -n -s hopnet` in
+`/opt/ns-3` compiles only what changed, and `./ns3 run "hopnet-example --seed=1"`
+runs the example. `clang-format` and Docker are not in the image: run
+`make lint` and `make headers` on the host.
 
 ## Lint and format
 
@@ -211,5 +226,10 @@ What each release must show is [roadmap.md](roadmap.md).
   PR passes again.
 - **Docker on Apple silicon is slow or fails with an exec format error.** The
   `ns3-dev` images are `linux/amd64` only; `make shell PLATFORM=linux/amd64`.
+- **The dev container fails on an arm64 host with "no matching manifest for
+  linux/arm64".** The container runs as `linux/amd64`, but the dev container
+  tool pulls the image for the host's platform. Pull it once by hand, then
+  open the container; it runs emulated, so slowly:
+  `docker pull --platform linux/amd64 "$(grep -o 'ghcr.io/[^"]*@sha256:[0-9a-f]*' .devcontainer/devcontainer.json)"`.
 - **The determinism gate fails.** Something reaching the output depends on
   wall-clock time, libc `rand()` or unordered-container order (golden rule 5).
