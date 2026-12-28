@@ -146,7 +146,7 @@ run `devcontainer up --workspace-folder .`. It starts from
 `ghcr.io/swarm-routing/ns3-dev:latest-debug`, pinned by digest (how to bump it
 is beside the pin in `devcontainer.json`). `post-create.sh` clones the
 `dependencies:` of `.github/workflows/ns3.yml` (swarm-adapter-ns3 and
-ns3-tools) beside this checkout at their tags, builds `hopnet` with them on the
+sim-tools) beside this checkout at their tags, builds `hopnet` with them on the
 image's ns-3 tree, and runs its suite, `core/`'s tests included. A checkout of
 theirs already there is built as it is, and the script says at the end when it
 is not at the tag CI uses. Building runs that checkout's code with write access
