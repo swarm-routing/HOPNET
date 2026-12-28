@@ -56,7 +56,7 @@ run, in the folder that holds the archive and `SHA256SUMS`:
 
 ```bash
 VERSION=0.3.0
-grep -F " hopnet-${VERSION}.tar.gz" SHA256SUMS | sha256sum -c -
+grep " hopnet-${VERSION}.tar.gz\$" SHA256SUMS | sha256sum -c -
 gh attestation verify "hopnet-${VERSION}.tar.gz" --repo swarm-routing/HOPNET \
   --signer-workflow swarm-routing/.github/.github/workflows/reusable-release.yml
 ```
