@@ -161,6 +161,11 @@ private:
     /// Drops the held packets (through the error callback) and resets the
     /// cores (InterZone::reset); the base cancels the timers.
     void ClearState();
+    void ResetCore();
+    /// Runs `call`, one into the core that may report to a trace, and gives its
+    /// result. A sink that takes the node down inside it leaves the core as it
+    /// is until the call returns, as the call still walks the tables (#378).
+    template <class Call> auto InCore(Call call);
     /// Promiscuous receive handler (#5 (s)): frames addressed to other nodes.
     void Overhear(Ptr<NetDevice> device, Ptr<const Packet> frame, uint16_t protocol,
                   const Address& from, const Address& to, NetDevice::PacketType type);
@@ -198,6 +203,10 @@ private:
     std::map<uint64_t, swarm::core::TimerHandle> m_repairTimers;
     /// How many times the node went down (ClearState).
     uint32_t m_life = 0;
+    /// The calls into the core that are running (InCore), and how many resets
+    /// of it are due or running: until there is none, the core takes nothing in.
+    uint32_t m_coreCalls = 0;
+    uint32_t m_resets = 0;
     /// Flood re-broadcasts waiting out their jitter (#306), at most
     /// Config::historyCapacity.
     std::size_t m_jitteredBroadcasts = 0;
