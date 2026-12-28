@@ -44,7 +44,7 @@ CI today is `.github/workflows/core.yml` (`core-test`: `core/` with strict warni
 
 ```bash
 make core-test VCPKG_ROOT=/path/to/vcpkg   # core/ alone: cmake -S core -B build/core -DCMAKE_TOOLCHAIN_FILE=$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake, build, ctest
-cmake -S core -B build/sanitized -DHOPNET_CORE_SANITIZE=ON -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" && cmake --build build/sanitized && ctest --test-dir build/sanitized   # as CI
+cmake -S core -B build/sanitized -DHOPNET_CORE_SANITIZE=ON -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" && cmake --build build/sanitized && ctest --test-dir build/sanitized --no-tests=error   # as CI
 cmake -S core -B build/local -DSWARM_CORE_DIR=/path/to/swarm-core/core   # a local swarm-core instead of the port
 make help    # the org's standard target names: build, test, lint, format, check, clean, shell, ci
 make check   # everything CI gates on

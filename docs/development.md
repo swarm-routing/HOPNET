@@ -37,9 +37,10 @@ The ns-3 build also needs swarm-routing/swarm-adapter-ns3 (the ns-3 module
 git clone https://github.com/swarm-routing/HOPNET.git
 git clone --branch "$(sed -n 's#.*swarm-core=swarm-routing/swarm-adapter-ns3@\(v[^[:space:]]*\).*#\1#p' HOPNET/.github/workflows/ns3.yml | head -1)" \
     https://github.com/swarm-routing/swarm-adapter-ns3.git
-# only for the comparison harness ("Run"): ns3-tools at the release ns3.yml names
-git clone --branch "$(sed -n 's#.*routing-bench=swarm-routing/ns3-tools@\(v[^:]*\):.*#\1#p' HOPNET/.github/workflows/ns3.yml | head -1)" \
-    https://github.com/swarm-routing/ns3-tools.git
+# only for the comparison harness ("Run"): sim-tools (formerly ns3-tools) at the
+# release ns3.yml names, checked out as ../ns3-tools for the mounts below
+git clone --branch "$(sed -n 's#.*routing-bench=swarm-routing/[a-z0-9]*-tools@\(v[^:]*\):.*#\1#p' HOPNET/.github/workflows/ns3.yml | head -1)" \
+    https://github.com/swarm-routing/sim-tools.git ns3-tools
 cd HOPNET
 ```
 
@@ -91,11 +92,13 @@ docker run --rm -v "$PWD:/src/hopnet:ro" -v "$PWD/../swarm-adapter-ns3:/src/swar
 | What | Command | CI |
 | --- | --- | --- |
 | `core/` unit tests | `make core-test VCPKG_ROOT=/path/to/vcpkg` | `core-test` / `core-format` (core.yml) |
-| `core/` under ASan + UBSan | `cmake -S core -B build/sanitized -DCMAKE_BUILD_TYPE=Debug -DHOPNET_CORE_SANITIZE=ON -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" && cmake --build build/sanitized -j && ctest --test-dir build/sanitized --output-on-failure` | `core-test` / `core-format` |
+| `core/` under ASan + UBSan | `cmake -S core -B build/sanitized -DCMAKE_BUILD_TYPE=Debug -DHOPNET_CORE_SANITIZE=ON -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" && cmake --build build/sanitized -j && ctest --test-dir build/sanitized --output-on-failure --no-tests=error` | `core-test` / `core-format` |
 | `core/` tests, then the ns-3 suites (`test.py -s hopnet` and swarm-core's), strict warnings as errors | `make test` | `ci / ns-latest debug` |
 | the same on the sanitized image | `make test NS3_IMAGE=ghcr.io/swarm-routing/ns3-dev:latest-sanitized` | `ci / ns-latest sanitized` |
 
-A passing suite prints `1 of 1 tests passed` for each module. CI also runs,
+`make test` and `make check` run `make core-test` too, so they need `VCPKG_ROOT`
+as well (exported, or on the command line). A passing suite prints `1 of 1 tests
+passed` for each module. CI also runs,
 on the image only: the delivery smoke (`routing-compare ... --protocols=hopnet`,
 see "Run"), the determinism gate (`hopnet-example --seed=N` twice, byte-identical), coverage for Codecov (report-only), and,
 weekly and on `main`, a canary leg that builds on swarm-core's and
@@ -160,13 +163,14 @@ make check            # lint, both test levels, headers and org-sync together
 
 | Workflow | Job (check name) | What it checks | Required |
 | --- | --- | --- | --- |
-| `core.yml` | `core-test` | `core/` alone: debug with strict warnings, ASan + UBSan, the `hopnet-core` CMake package | yes |
+| `core.yml` | `core-test` | `core/` alone: debug and release with strict warnings, clang-tidy, ASan + UBSan, the `hopnet-core` CMake package | yes |
 | `core.yml` | `core-format` | clang-format-18 on `core/` | yes |
 | `ns3.yml` | `ci / ns-latest debug`, `ci / ns-latest sanitized` | the module builds with strict warnings on the swarm-core and ns3-tools releases, the test suites pass, the delivery smoke, determinism | yes |
 | `ns3.yml` | `ci / format` | clang-format-18 on every `.h`/`.cc` | yes |
 | `licence.yml` | `headers / licence` | licence headers; `core/` includes nothing outside the standard library and swarm-core's `core/` at the pinned commit | yes |
 | `swarm-core-pin.yml` | `swarm-core / pin` | `swarm-core.lock` matches its release, `vcpkg.json`'s override and the registry baseline name the same version, and no newer release is out | yes |
 | `ns3.yml` | `codecov`, the canary leg | coverage upload; the build on the dependencies' `main` | no |
+| `ns3-image-pin.yml` | `ns3-image / pin` | the campaign plans and `benchmark-cell.yml` name the org's shared ns-3 image and harness | yes |
 | `benchmark-cell.yml` | | one benchmark cell, dispatched by `ns3-campaign` | no (manual) |
 | `org-sync.yml` | `check / org-sync` | the org-managed files match the templates | yes |
 | `pr-title.yml` | `title / title` | the PR title is a lowercase Conventional Commit | yes |
