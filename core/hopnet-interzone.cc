@@ -455,15 +455,18 @@ Outcome InterZone::onExternalBackward(const Ant& ant, NodeAddress from) {
         std::vector<NodeAddress> path;
         for (const auto& h : hops)
             path.push_back(h.node);
-        const auto rep = repairs_.find(ant.source);
+        auto rep = repairs_.find(ant.source);
         const NodeAddress replaces = rep != repairs_.end() ? rep->second.lost : kInvalidAddress;
         Outcome out = one(Decision::none());
         const Time now = clock_.now();
         if (table_.insert(ant.seq, std::move(path), ant.time, now, replaces)) {
             out.routeReady = ant.source;
-            if (rep != repairs_.end()) {
-                std::vector<Decision> ants =
-                    repairSucceeded(rep->second, *table_.find(ant.source, now), ant);
+            // Looked up again: insert() reports, and an observer may have
+            // ended the repair or lost the record there (#406).
+            rep = repairs_.find(ant.source);
+            const InterRoute* record = table_.find(ant.source, now);
+            if (rep != repairs_.end() && record) {
+                std::vector<Decision> ants = repairSucceeded(rep->second, *record, ant);
                 out.repairEnded = rep->second.id;
                 repairs_.erase(rep);
                 if (!ants.empty()) out.decisions = std::move(ants);

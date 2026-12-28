@@ -14,7 +14,8 @@
 //                hopnet-ant.h). A Decision is "sent" when the core returns it:
 //                the adapter carries every returned Decision out.
 //   routes       an IntraRT cell (zone node, neighbour) or an InterRT record
-//                (destination, next node on its Path) added or removed.
+//                (destination, next node on its Path) added or removed; the
+//                table has changed by then (#406).
 //   data         the message-less decisions of the data entry points.
 //   state        IntraRT cells plus InterRT records, and the bytes of what
 //                they hold (IntraZone::reportState()).

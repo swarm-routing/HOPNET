@@ -55,28 +55,34 @@ bool InterZoneTable::use(NodeAddress dest, Time now) {
 bool InterZoneTable::erase(NodeAddress dest) {
     const auto it = routes_.find(dest);
     if (it == routes_.end()) return false;
-    forget(it->first, it->second);
+    const NodeAddress next = it->second.path[1];
+    pathNodes_ -= it->second.path.size();
     routes_.erase(it);
+    if (observer_) observer_->onRouteChanged(dest, next, false);
     return true;
 }
 
 std::size_t InterZoneTable::purge(Time now) {
-    return std::erase_if(routes_, [&](const auto& kv) {
-        if (now < kv.second.expire) return false;
-        forget(kv.first, kv.second);
-        return true;
-    });
+    return removeIf([now](const InterRoute& route) { return now >= route.expire; });
 }
 
 void InterZoneTable::clear() {
-    for (const auto& [dest, route] : routes_)
-        forget(dest, route);
-    routes_.clear();
+    removeIf([](const InterRoute&) { return true; });
 }
 
-void InterZoneTable::forget(NodeAddress dest, const InterRoute& route) {
-    pathNodes_ -= route.path.size();
-    if (observer_) observer_->onRouteChanged(dest, route.path[1], false);
+template <class Gone> std::size_t InterZoneTable::removeIf(Gone gone) {
+    std::vector<std::pair<NodeAddress, NodeAddress>> lost;  // (destination, next node)
+    std::erase_if(routes_, [&](const auto& kv) {
+        if (!gone(kv.second)) return false;
+        pathNodes_ -= kv.second.path.size();
+        lost.emplace_back(kv.first, kv.second.path[1]);
+        return true;
+    });
+    if (observer_) {
+        for (const auto& [dest, next] : lost)
+            observer_->onRouteChanged(dest, next, false);
+    }
+    return lost.size();
 }
 
 }  // namespace hopnet::core

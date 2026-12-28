@@ -149,22 +149,22 @@ void IntraZone::heard(NodeAddress neighbour) {
 }
 
 void IntraZone::onLinkFailure(NodeAddress neighbour) {
-    table_.removeNeighbour(neighbour);
     lastHeard_.erase(neighbour);
     relayedOwn_.erase(neighbour);
+    table_.removeNeighbour(neighbour);  // last: it reports (#406)
     reportState();
 }
 
 void IntraZone::purgeStaleNeighbours() {
     const Time now = clock_.now();
-    for (auto it = lastHeard_.begin(); it != lastHeard_.end();) {
-        if (now - it->second >= config_.neighbourTimeout()) {
-            table_.removeNeighbour(it->first);
-            it = lastHeard_.erase(it);
-        } else {
-            ++it;
-        }
-    }
+    std::vector<NodeAddress> silent;
+    std::erase_if(lastHeard_, [&](const auto& kv) {
+        if (now - kv.second < config_.neighbourTimeout()) return false;
+        silent.push_back(kv.first);
+        return true;
+    });
+    for (NodeAddress neighbour : silent)
+        table_.removeNeighbour(neighbour);
     // The stale-entry rule: the same timeout, per cell. A row it empties has
     // no loss timer to keep (lastHeard_ holds rows only).
     if (table_.removeStale(now, config_.neighbourTimeout()) > 0) {

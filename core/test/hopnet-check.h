@@ -190,6 +190,7 @@ void TestObserverRepair(Checker& c);
 void TestObserverSilent(Checker& c);
 void TestNodeReset(Checker& c);
 void TestNodeResetLateAnts(Checker& c);
+void TestReportReentry(Checker& c);
 
 inline const std::vector<NamedTest>& AllTests() {
     static const std::vector<NamedTest> tests = {
@@ -254,6 +255,7 @@ inline const std::vector<NamedTest>& AllTests() {
         {"observer-silent", TestObserverSilent},
         {"node-reset", TestNodeReset},
         {"node-reset-late-ants", TestNodeResetLateAnts},
+        {"report-reentry", TestReportReentry},
     };
     return tests;
 }

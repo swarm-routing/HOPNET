@@ -121,6 +121,9 @@ private:
     /// Recomputes `column`'s fewest hops from its cells and moves the column
     /// in the two indexes; a column with no cell leaves both.
     void refreshMinHops(NodeAddress column);
+    /// Reports removed cells, once the table is done changing: an observer
+    /// that calls the core again meets a whole table (#406).
+    void reportLost(const std::vector<Key>& cells) const;
 
     std::map<Key, Cell> meta_;  // every field but the pheromone
     // The indexes, derived from meta_ (see the file comment).
