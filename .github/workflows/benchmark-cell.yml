@@ -76,7 +76,7 @@ jobs:
     permissions:
       contents: read
       packages: read
-    uses: swarm-routing/.github/.github/workflows/reusable-benchmark-cell.yml@21dda058fdb5653f657f3ade239273a187a236de # main@2026-12-29
+    uses: swarm-routing/.github/.github/workflows/reusable-benchmark-cell.yml@52d18d8fe66982827ea5160d2bd224ab84fea87e # main@2026-12-29
     with:
       image: ${{ inputs.image }}
       source_sha: ${{ inputs.source_sha }}
