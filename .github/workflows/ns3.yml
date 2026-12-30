@@ -62,6 +62,9 @@ jobs:
       # Older images may predate these options: automatic `latest` legs only.
       strict-warnings: ${{ inputs.ns3-versions == '' }}
       coverage: ${{ inputs.ns3-versions == '' }}
+      # without gcov's branches for exceptions, Codecov counts a line as covered
+      # when its real conditions are tested (swarm-routing/.github#193)
+      coverage-branch-filter: true
       sonar: ${{ inputs.ns3-versions == '' }}
       # The delivery smoke through the harness, as sim-tools runs its stock arms.
       run: routing-compare --scenario=paper --nNodes=20 --time=30 --runs=1 --protocols=hopnet
